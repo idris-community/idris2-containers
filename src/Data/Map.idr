@@ -74,7 +74,8 @@ foldrWithKey f z (Bin _ kx x l r) =
 
 ||| Insert a new key and value in the map.
 ||| If the key is already present in the map, the associated value is
-||| replaced with the supplied value. O(log n)
+||| replaced with the supplied value.
+||| Returns Nothing if balancing fails.
 export
 insert :  Eq (Map k v)
        => Eq v
@@ -82,7 +83,7 @@ insert :  Eq (Map k v)
        => k
        -> v
        -> Map k v
-       -> Map k v
+       -> Maybe (Map k v)
 insert kx0 vx0 m =
   go kx0 kx0 vx0 m
   where
@@ -90,31 +91,31 @@ insert kx0 vx0 m =
        -> k
        -> v
        -> Map k v
-       -> Map k v
-    go orig _  x Tip                 =
-      singleton orig x
+       -> Maybe (Map k v)
+    go orig _ x Tip =
+      Just (singleton orig x)
     go orig kx x t@(Bin sz ky y l r) =
       case compare kx ky of
-        LT =>
-          let l' = go orig kx x l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceL ky y l' r
-        GT =>
-          let r' = go orig kx x r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceR ky y l r'
-        EQ =>
-          case (x == y && orig == ky) of
+        LT => do
+          l' <- go orig kx x l
+          case l' == l of
             True  =>
-              t
+              Just t
             False =>
-              Bin sz orig x l r
+              balanceL ky y l' r
+        GT => do
+          r' <- go orig kx x r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceR ky y l r'
+        EQ =>
+          case x == y && orig == ky of
+            True  =>
+              Just t
+            False =>
+              Just (Bin sz orig x l r)
 
 private
 insertR :  Eq (Map k v)
@@ -123,7 +124,7 @@ insertR :  Eq (Map k v)
         => k
         -> v
         -> Map k v
-        -> Map k v
+        -> Maybe (Map k v)
 insertR kx0 =
   go kx0 kx0
   where
@@ -131,40 +132,37 @@ insertR kx0 =
        -> k
        -> v
        -> Map k v
-       -> Map k v
-    go orig _  x Tip                =
-      singleton orig x
+       -> Maybe (Map k v)
+    go orig _ x Tip =
+      Just (singleton orig x)
     go orig kx x t@(Bin _ ky y l r) =
       case compare kx ky of
-        LT =>
-          let l' = go orig kx x l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceL ky y l' r
-        GT =>
-          let r' = go orig kx x r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceR ky y l r'
+        LT => do
+          l' <- go orig kx x l
+          case l' == l of
+            True  =>
+              Just t
+            False =>
+              balanceL ky y l' r
+        GT => do
+          r' <- go orig kx x r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceR ky y l r'
         EQ =>
-          t
+          Just t
 
-||| Insert with a function, combining new value and old value.
-||| insertWith f key value mp
-||| will insert the pair (key, value) into mp if key does
-||| not exist in the map. If the key does exist, the function will
-||| insert the pair (key, f new_value old_value). O(log n)
+||| Insert with a function combining the new and old values.
+||| Returns Nothing if balancing fails. O(log n)
 export
 insertWith :  Ord k
            => (v -> v -> v)
            -> k
            -> v
            -> Map k v
-           -> Map k v
+           -> Maybe (Map k v)
 insertWith =
   go
   where
@@ -172,17 +170,19 @@ insertWith =
        -> k
        -> a
        -> Map k a
-       -> Map k a
-    go _ kx x Tip               =
-      singleton kx x
+       -> Maybe (Map k a)
+    go _ kx x Tip =
+      Just (singleton kx x)
     go f kx x (Bin sy ky y l r) =
       case compare kx ky of
-        LT =>
-          balanceL ky y (go f kx x l) r
-        GT =>
-          balanceR ky y l (go f kx x r)
+        LT => do
+          l' <- go f kx x l
+          balanceL ky y l' r
+        GT => do
+          r' <- go f kx x r
+          balanceR ky y l r'
         EQ =>
-          Bin sy kx (f x y) l r
+          Just (Bin sy kx (f x y) l r)
 
 private
 insertWithR :  Ord k
@@ -190,7 +190,7 @@ insertWithR :  Ord k
             -> k
             -> v
             -> Map k v
-            -> Map k v
+            -> Maybe (Map k v)
 insertWithR =
   go
   where
@@ -198,17 +198,19 @@ insertWithR =
        -> k
        -> v
        -> Map k v
-       -> Map k v
-    go _ kx x Tip               =
-      singleton kx x
+       -> Maybe (Map k v)
+    go _ kx x Tip =
+      Just (singleton kx x)
     go f kx x (Bin sy ky y l r) =
       case compare kx ky of
-        LT =>
-          balanceL ky y (go f kx x l) r
-        GT =>
-          balanceR ky y l (go f kx x r)
+        LT => do
+          l' <- go f kx x l
+          balanceL ky y l' r
+        GT => do
+          r' <- go f kx x r
+          balanceR ky y l r'
         EQ =>
-          Bin sy ky (f y x) l r
+          Just (Bin sy ky (f y x) l r)
 
 private
 insertWithKeyR :  Ord k
@@ -216,7 +218,7 @@ insertWithKeyR :  Ord k
                -> k
                -> v
                -> Map k v
-               -> Map k v
+               -> Maybe (Map k v)
 insertWithKeyR =
   go
   where
@@ -224,30 +226,30 @@ insertWithKeyR =
        -> k
        -> v
        -> Map k v
-       -> Map k v
-    go _ kx x Tip               =
-      singleton kx x
+       -> Maybe (Map k v)
+    go _ kx x Tip =
+      Just (singleton kx x)
     go f kx x (Bin sy ky y l r) =
       case compare kx ky of
-        LT =>
-          balanceL ky y (go f kx x l) r
-        GT =>
-          balanceR ky y l (go f kx x r)
+        LT => do
+          l' <- go f kx x l
+          balanceL ky y l' r
+        GT => do
+          r' <- go f kx x r
+          balanceR ky y l r'
         EQ =>
-          Bin sy ky (f ky y x) l r
+          Just (Bin sy ky (f ky y x) l r)
 
-||| Insert with a function, combining key, new value and old value.
-||| insertWithKey f key value mp
-||| will insert the pair (key, value) into map if key does
-||| not exist in the map. If the key does exist, the function will
-||| insert the pair (key,f key new_value old_value). O(log n)
+||| Insert with a function combining the key, new value
+||| and old value.
+||| Returns Nothing if balancing fails. O(log n)
 export
 insertWithKey :  Ord k
               => (k -> v -> v -> v)
               -> k
               -> v
               -> Map k v
-              -> Map k v
+              -> Maybe (Map k v)
 insertWithKey =
   go
   where
@@ -255,29 +257,33 @@ insertWithKey =
        -> k
        -> v
        -> Map k v
-       -> Map k v
-    go _ kx x Tip               =
-      singleton kx x
+       -> Maybe (Map k v)
+    go _ kx x Tip =
+      Just (singleton kx x)
     go f kx x (Bin sy ky y l r) =
       case compare kx ky of
-        LT =>
-          balanceL ky y (go f kx x l) r
-        GT =>
-          balanceR ky y l (go f kx x r)
+        LT => do
+          l' <- go f kx x l
+          balanceL ky y l' r
+        GT => do
+          r' <- go f kx x r
+          balanceR ky y l r'
         EQ =>
-          Bin sy kx (f kx x y) l r
+          Just (Bin sy kx (f kx x y) l r)
 
-||| Combines insert operation with old value retrieval.
-||| The expression (insertLookupWithKey f k x map)
-||| is a pair where the first element is equal to (lookup k map)
-||| and the second element equal to (insertWithKey f k x map). O(log n)
+||| Combines insertion with retrieval of the old value.
+|||
+||| Outer Nothing means an internal balancing operation failed.
+||| Inner Nothing means the key was not previously present.
+||| Inner Just contains the previous value.
+||| O(log n)
 export
 insertLookupWithKey :  Ord k
                     => (k -> v -> v -> v)
                     -> k
                     -> v
                     -> Map k v
-                    -> (Maybe v, Map k v)
+                    -> Maybe (Maybe v, Map k v)
 insertLookupWithKey f0 k0 x0 =
   go f0 k0 x0
   where
@@ -285,59 +291,61 @@ insertLookupWithKey f0 k0 x0 =
        -> k
        -> a
        -> Map k a
-       -> (Maybe a, Map k a)
-    go _ kx x Tip               =
-      (Nothing, singleton kx x)
+       -> Maybe (Maybe a, Map k a)
+    go _ kx x Tip =
+      Just (Nothing, singleton kx x)
     go f kx x (Bin sy ky y l r) =
       case compare kx ky of
-        LT =>
-          let (found, l') = go f kx x l
-              t'          = balanceL ky y l' r
-            in (found, t')
-        GT =>
-          let (found, r') = go f kx x r
-              t'          = balanceR ky y l r'
-            in (found, t')
+        LT => do
+          (found, l') <- go f kx x l
+          t' <- balanceL ky y l' r
+          Just (found, t')
+        GT => do
+          (found, r') <- go f kx x r
+          t' <- balanceR ky y l r'
+          Just (found, t')
         EQ =>
-          (Just y, Bin sy kx (f kx x y) l r)
+          Just (Just y, Bin sy kx (f kx x y) l r)
 
 --------------------------------------------------------------------------------
 --          Deletion/Update
 --------------------------------------------------------------------------------
 
-||| Delete a key and its value from the map. When the key is not
-||| a member of the map, the original map is returned. O(log n)
+||| Delete a key and its value from the map.
+||| When the key is not a member of the map, the original
+||| map is returned.
+||| Returns Nothing if balancing fails.
 export
 delete :  Eq (Map k v)
        => Eq k
        => Ord k
        => k
        -> Map k v
-       -> Map k v
+       -> Maybe (Map k v)
 delete =
   go
   where
     go :  k
        -> Map k v
-       -> Map k v
-    go _ Tip                =
-      Tip
+       -> Maybe (Map k v)
+    go _ Tip =
+      Just Tip
     go k t@(Bin _ kx x l r) =
       case compare k kx of
-        LT =>
-          let l' = go k l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceR kx x l' r
-        GT =>
-          let r' = go k r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceL kx x l r'
+        LT => do
+          l' <- go k l
+          case l' == l of
+            True  =>
+              Just t
+            False =>
+              balanceR kx x l' r
+        GT => do
+          r' <- go k r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceL kx x l r'
         EQ =>
           glue l r
 
@@ -378,117 +386,127 @@ adjust :  Ord k
 adjust f =
   adjustWithKey (\_, x => f x)
 
-||| The expression (updateWithKey f k map) updates the
-||| value x at k (if it is in the map). If (f k x) is Nothing,
-||| the element is deleted. If it is (Just y), the key k is bound
-||| to the new value y. O(log n)
+||| Update the value associated with a key.
+||| If the supplied function returns Nothing, the binding
+||| is deleted.
+||| Returns Nothing if balancing fails. O(log n)
 export
 updateWithKey :  Ord k
               => (k -> v -> Maybe v)
               -> k
               -> Map k v
-              -> Map k v
+              -> Maybe (Map k v)
 updateWithKey =
   go
   where
     go :  (k -> v -> Maybe v)
        -> k
        -> Map k v
-       -> Map k v
-    go _ _ Tip               =
-      Tip
+       -> Maybe (Map k v)
+    go _ _ Tip =
+      Just Tip
     go f k (Bin sx kx x l r) =
       case compare k kx of
-        LT =>
-          balanceR kx x (go f k l) r
-        GT =>
-          balanceL kx x l (go f k r)
+        LT => do
+          l' <- go f k l
+          balanceR kx x l' r
+        GT => do
+          r' <- go f k r
+          balanceL kx x l r'
         EQ =>
           case f kx x of
             Just x' =>
-              Bin sx kx x' l r
+              Just (Bin sx kx x' l r)
             Nothing =>
               glue l r
 
-||| The expression (update f k map) updates the value x
-||| at k (if it is in the map). If (f x) is Nothing, the element is
-||| deleted. If it is (Just y), the key k is bound to the new value y. O(log n)
+||| Update the value associated with a key.
+||| If the supplied function returns Nothing, the binding
+||| is deleted.
+||| Returns Nothing if balancing fails. O(log n)
 export
 update :  Ord k
        => (v -> Maybe v)
        -> k
        -> Map k v
-       -> Map k v
+       -> Maybe (Map k v)
 update f =
   updateWithKey (\_, x => f x)
 
-||| Lookup and update. See also updateWithKey.
-||| The function returns changed value, if it is updated.
-||| Returns the original key value if the map entry is deleted. O(log n)
+||| Lookup and update a binding.
+||| Returns the updated value if the binding is updated,
+||| or the original value if the binding is deleted.
+|||
+||| Outer Nothing means an internal operation failed.
+||| Inner Nothing means the key was absent.
+||| O(log n)
 export
 updateLookupWithKey :  Ord k
                     => (k -> v -> Maybe v)
                     -> k
                     -> Map k v
-                    -> (Maybe v, Map k v)
+                    -> Maybe (Maybe v, Map k v)
 updateLookupWithKey f0 k0 =
   go f0 k0
   where
     go :  (k -> v -> Maybe v)
        -> k
        -> Map k v
-       -> (Maybe v, Map k v)
-    go _ _ Tip               =
-      (Nothing, Tip)
+       -> Maybe (Maybe v, Map k v)
+    go _ _ Tip =
+      Just (Nothing, Tip)
     go f k (Bin sx kx x l r) =
       case compare k kx of
-        LT =>
-          let (found, l') = go f k l
-              t'          = balanceR kx x l' r
-            in (found, t')
-        GT =>
-          let (found, r') = go f k r
-              t'          = balanceL kx x l r'
-            in (found, t')
+        LT => do
+          (found, l') <- go f k l
+          t' <- balanceR kx x l' r
+          Just (found, t')
+        GT => do
+          (found, r') <- go f k r
+          t' <- balanceL kx x l r'
+          Just (found, t')
         EQ =>
           case f kx x of
             Just x' =>
-              (Just x', Bin sx kx x' l r)
-            Nothing =>
-              let glued = glue l r
-                in (Just x, glued)
+              Just (Just x', Bin sx kx x' l r)
+            Nothing => do
+              t' <- glue l r
+              Just (Just x, t')
 
-||| The expression (alter f k map) alters the value x at k, or absence thereof.
-||| alter can be used to insert, delete, or update a value in a Map. O(log n)
+||| Alter the value associated with a key, or its absence.
+||| Can be used to insert, delete or update a binding.
+||| Returns Nothing if balancing fails. O(log n)
 export
 alter :  Ord k
       => (Maybe v -> Maybe v)
       -> k
       -> Map k v
-      -> Map k v
+      -> Maybe (Map k v)
 alter =
   go
   where
     go :  (Maybe v -> Maybe v)
        -> k
        -> Map k v
-       -> Map k v
-    go f k Tip               =
+       -> Maybe (Map k v)
+    go f k Tip =
       case f Nothing of
         Nothing =>
-          Tip
-        Just x  =>
-          singleton k x
+          Just Tip
+        Just x =>
+          Just (singleton k x)
     go f k (Bin sx kx x l r) =
       case compare k kx of
-        LT =>
-          balance kx x (go f k l) r
-        GT =>
-          balance kx x l (go f k r)
+        LT => do
+          l' <- go f k l
+          balance kx x l' r
+        GT => do
+          r' <- go f k r
+          balance kx x l r'
         EQ =>
           case f (Just x) of
             Just x' =>
-              Bin sx kx x' l r
+              Just (Bin sx kx x' l r)
             Nothing =>
               glue l r
 
@@ -558,31 +576,22 @@ notMember k m =
   not $
     member k m
 
-||| Find the value at a key.
-||| Calls idris_crash when the element can not be found. O(log n)
+||| Find the value associated with a key.
+||| Returns Nothing if the key is not present. O(log n)
 export
 find :  Ord k
      => k
      -> Map k v
-     -> v
-find _ Tip              =
-  assert_total $ idris_crash "Data.Map.find: given key is not an element in the map"
-find k (Bin _ kx x l r) =
-  case compare k kx of
-    LT =>
-      find k l
-    GT =>
-      find k r
-    EQ =>
-      x
+     -> Maybe v
+find = lookup
 
-||| Find the value at a key.
-||| Calls idris_crash when the element can not be found. O(log n)
+||| Find the value associated with a key.
+||| Returns Nothing if the key is not present. O(log n)
 export
 (!!) :  Ord k
      => Map k v
      -> k
-     -> v
+     -> Maybe v
 (!!) m k =
   find k m
 
@@ -775,27 +784,27 @@ private
 splitMember :  Ord k
             => k
             -> Map k v
-            -> (Map k v, Bool, Map k v)
+            -> Maybe (Map k v, Bool, Map k v)
 splitMember k0 m =
   go k0 m
   where
     go :  k
        -> Map k v
-       -> (Map k v, Bool, Map k v)
-    go k t =
-      case t of
-        Tip            =>
-          (Tip, False, Tip)
-        Bin _ kx x l r =>
-          case compare k kx of
-            LT =>
-              let (lt, z, gt) = go k l
-                in (lt, z, link kx x gt r)
-            GT =>
-              let (lt, z, gt) = go k r
-                in (link kx x l lt, z, gt)
-            EQ =>
-              (l, True, r)
+       -> Maybe (Map k v, Bool, Map k v)
+    go k Tip =
+      Just (Tip, False, Tip)
+    go k (Bin _ kx x l r) =
+      case compare k kx of
+        LT => do
+          (lt, z, gt) <- go k l
+          gt' <- link kx x gt r
+          Just (lt, z, gt')
+        GT => do
+          (lt, z, gt) <- go k r
+          lt' <- link kx x l lt
+          Just (lt', z, gt)
+        EQ =>
+          Just (l, True, r)
 
 ||| Decompose a map into pieces based on the structure of the underlying tree.
 ||| This function is useful for consuming a map in parallel. O(1)
@@ -809,231 +818,265 @@ splitRoot orig =
     Bin _ k v l r =>
       [l, singleton k v, r]
 
-||| The expression (splitLookup k map) splits a map just
-||| like split but also returns lookup k map. O(log n)
+||| Split a map around the supplied key, also returning
+||| the associated value if the key exists.
+||| Returns Nothing if balancing fails. O(log n)
 export
 splitLookup :  Ord k
             => k
             -> Map k v
-            -> (Map k v, Maybe v, Map k v)
+            -> Maybe (Map k v, Maybe v, Map k v)
 splitLookup k0 m =
   go k0 m
   where
     go :  k
        -> Map k v
-       -> (Map k v, Maybe v, Map k v)
-    go k t =
-      case t of
-        Tip            =>
-          (Tip, Nothing, Tip)
-        Bin _ kx x l r =>
-          case compare k kx of
-          LT =>
-            let (lt,z,gt) = go k l
-              in (lt,z,link kx x gt r)
-          GT =>
-            let (lt,z,gt) = go k r
-              in (link kx x l lt, z, gt)
-          EQ =>
-            (l, Just x, r)
+       -> Maybe (Map k v, Maybe v, Map k v)
+    go k Tip =
+      Just (Tip, Nothing, Tip)
+    go k (Bin _ kx x l r) =
+      case compare k kx of
+        LT => do
+          (lt, z, gt) <- go k l
+          gt' <- link kx x gt r
+          Just (lt, z, gt')
+        GT => do
+          (lt, z, gt) <- go k r
+          lt' <- link kx x l lt
+          Just (lt', z, gt)
+        EQ =>
+          Just (l, Just x, r)
 
-||| The expression (split k map) is a pair (map1,map2) where
-||| the keys in map1 are smaller than k and the keys in map2 larger than k.
-||| Any key equal to k is found in neither map1 nor map2. O(log n)
+||| Split a map into bindings with keys smaller than and
+||| greater than the supplied key, excluding the key itself.
+||| Returns Nothing if balancing fails. O(log n)
 export
 split :  Ord k
       => k
       -> Map k v
-      -> (Map k v, Map k v)
-split k0 t0 =
-  go k0 t0
+      -> Maybe (Map k v, Map k v)
+split k0 m =
+  go k0 m
   where
     go :  k
        -> Map k v
-       -> (Map k v, Map k v)
-    go k t =
-      case t of
-        Tip            =>
-          (Tip, Tip)
-        Bin _ kx x l r =>
-          case compare k kx of
-            LT =>
-              let (lt, gt) = go k l
-                in (lt, link kx x gt r)
-            GT =>
-              let (lt, gt) = go k r
-                in (link kx x l lt, gt)
-            EQ =>
-              (l, r)
+       -> Maybe (Map k v, Map k v)
+    go k Tip =
+      Just (Tip, Tip)
+    go k (Bin _ kx x l r) =
+      case compare k kx of
+        LT => do
+          (lt, gt) <- go k l
+          gt' <- link kx x gt r
+          Just (lt, gt')
+        GT => do
+          (lt, gt) <- go k r
+          lt' <- link kx x l lt
+          Just (lt', gt)
+        EQ =>
+          Just (l, r)
 
-||| Filter all keys/values that satisfy the predicate. O(n)
+||| Filter bindings satisfying the supplied predicate.
+||| Returns Nothing if balancing fails.
 export
 filterWithKey :  Eq (Map k v)
               => (k -> v -> Bool)
               -> Map k v
-              -> Map k v
-filterWithKey _ Tip                =
-  Tip
-filterWithKey p t@(Bin _ kx x l r) =
+              -> Maybe (Map k v)
+filterWithKey _ Tip =
+  Just Tip
+filterWithKey p t@(Bin _ kx x l r) = do
+  l' <- filterWithKey p l
+  r' <- filterWithKey p r
   case p kx x of
-    True  =>
-      case (filterWithKey p l) == l && (filterWithKey p r) == r of
+    True =>
+      case l' == l && r' == r of
         True  =>
-          t
+          Just t
         False =>
-          link kx x (filterWithKey p l) (filterWithKey p r)
+          link kx x l' r'
     False =>
-      link2 (filterWithKey p l) (filterWithKey p r)
+      link2 l' r'
 
-||| Filter all values that satisfy the predicate. O(n)
+||| Filter bindings whose values satisfy the predicate.
+||| Returns Nothing if balancing fails.
 export
 filter :  Eq (Map k v)
        => (v -> Bool)
        -> Map k v
-       -> Map k v
-filter p m =
-  filterWithKey (\_, x => p x) m
+       -> Maybe (Map k v)
+filter p =
+  filterWithKey (\_, x => p x)
 
-||| Partition the map according to a predicate. The first
-||| map contains all elements that satisfy the predicate, the second all
-||| elements that fail the predicate. See also split. O(n)
+||| Partition a map into bindings satisfying the predicate
+||| and bindings not satisfying the predicate.
+||| Returns Nothing if balancing either map fails.
 export
 partitionWithKey :  Eq (Map k v)
                  => (k -> v -> Bool)
                  -> Map k v
-                 -> (Map k v, Map k v)
-partitionWithKey p0 t0 =
-  go p0 t0
+                 -> Maybe (Map k v, Map k v)
+partitionWithKey =
+  go
   where
     go :  (k -> v -> Bool)
        -> Map k v
-       -> (Map k v, Map k v)
-    go _ Tip                =
-      (Tip, Tip)
-    go p t@(Bin _ kx x l r) =
+       -> Maybe (Map k v, Map k v)
+    go _ Tip =
+      Just (Tip, Tip)
+    go p t@(Bin _ kx x l r) = do
+      (l1, l2) <- go p l
+      (r1, r2) <- go p r
       case p kx x of
-        True  =>
-          ( case (fst $ go p l) == l && (fst $ go p r) == r of
-             True  =>
-               t
-             False =>
-               link kx x (fst $ go p l) (fst $ go p r)
-          , link2 (snd $ go p l) (snd $ go p r)
-          )
-        False =>
-          ( link2 (fst $ go p l) (fst $ go p r)
-          , case (snd $ go p l) == l && (snd $ go p r) == r of
-              True  =>
-                t
-              False =>
-                link kx x (snd $ go p l) (snd $ go p r)
-          )
+        True => do
+          t2 <- link2 l2 r2
+          case l1 == l && r1 == r of
+            True =>
+              Just (t, t2)
+            False => do
+              t1 <- link kx x l1 r1
+              Just (t1, t2)
+        False => do
+          t1 <- link2 l1 r1
+          case l2 == l && r2 == r of
+            True =>
+              Just (t1, t)
+            False => do
+              t2 <- link kx x l2 r2
+              Just (t1, t2)
 
-||| Take while a predicate on the keys holds.
-||| The user is responsible for ensuring that for all keys j and k in the map,
-||| j < k ==> p j >= p k. See note at spanAntitone. O(log n)
+||| Partition a map according to a predicate on its values.
+||| Returns Nothing if balancing either map fails.
+export
+partition :  Eq (Map k v)
+          => (v -> Bool)
+          -> Map k v
+          -> Maybe (Map k v, Map k v)
+partition p =
+  partitionWithKey (\_, x => p x)
+
+||| Take bindings while an antitone predicate on the keys holds.
+||| Returns Nothing if balancing fails. O(log n)
 export
 takeWhileAntitone :  (k -> Bool)
                   -> Map k v
-                  -> Map k v
-takeWhileAntitone _ Tip              =
-  Tip
+                  -> Maybe (Map k v)
+takeWhileAntitone _ Tip =
+  Just Tip
 takeWhileAntitone p (Bin _ kx x l r) =
   case p kx of
-    True  =>
-      link kx x l (takeWhileAntitone p r)
+    True => do
+      r' <- takeWhileAntitone p r
+      link kx x l r'
     False =>
       takeWhileAntitone p l
 
-||| Drop while a predicate on the keys holds.
-||| The user is responsible for ensuring that for all keys j and k in the map,
-||| j < k ==> p j >= p k. See note at spanAntitone. O(log n)
+||| Drop bindings while an antitone predicate on the keys holds.
+||| Returns Nothing if balancing fails. O(log n)
 export
 dropWhileAntitone :  (k -> Bool)
                   -> Map k v
-                  -> Map k v
-dropWhileAntitone _ Tip              =
-  Tip
+                  -> Maybe (Map k v)
+dropWhileAntitone _ Tip =
+  Just Tip
 dropWhileAntitone p (Bin _ kx x l r) =
   case p kx of
-    True  =>
+    True =>
       dropWhileAntitone p r
-    False =>
-      link kx x (dropWhileAntitone p l) r
+    False => do
+      l' <- dropWhileAntitone p l
+      link kx x l' r
 
-||| Divide a map at the point where a predicate on the keys stops holding.
-||| The user is responsible for ensuring that for all keys j and k in the map,
-||| j < k ==> p j>= p k. O(log n)
+||| Split a map at the point where an antitone predicate
+||| on its keys stops holding.
+||| Returns Nothing if balancing fails. O(log n)
 export
 spanAntitone :  (k -> Bool)
              -> Map k v
-             -> (Map k v, Map k v)
+             -> Maybe (Map k v, Map k v)
 spanAntitone p0 m =
   go p0 m
   where
     go :  (k -> Bool)
        -> Map k v
-       -> (Map k v, Map k v)
-    go _ Tip              =
-      (Tip, Tip)
+       -> Maybe (Map k v, Map k v)
+    go _ Tip =
+      Just (Tip, Tip)
     go p (Bin _ kx x l r) =
       case p kx of
-        True  =>
-          let (u, v) = go p r
-            in (link kx x l u, v)
-        False =>
-          let (u, v) = go p l
-            in (u, link kx x v r)
+        True => do
+          (u, v) <- go p r
+          u' <- link kx x l u
+          Just (u', v)
+        False => do
+          (u, v) <- go p l
+          v' <- link kx x v r
+          Just (u, v')
 
-||| Map keys/values and collect the Just results. O(n)
+||| Transform values, removing bindings for which the supplied
+||| function returns Nothing.
+||| Returns Nothing if balancing fails.
 export
 mapMaybeWithKey :  (k -> a -> Maybe b)
                 -> Map k a
-                -> Map k b
-mapMaybeWithKey _ Tip              =
-  Tip
-mapMaybeWithKey f (Bin _ kx x l r) =
+                -> Maybe (Map k b)
+mapMaybeWithKey _ Tip =
+  Just Tip
+mapMaybeWithKey f (Bin _ kx x l r) = do
+  l' <- mapMaybeWithKey f l
+  r' <- mapMaybeWithKey f r
   case f kx x of
-    Just y  =>
-      link kx y (mapMaybeWithKey f l) (mapMaybeWithKey f r)
+    Just y =>
+      link kx y l' r'
     Nothing =>
-      link2 (mapMaybeWithKey f l) (mapMaybeWithKey f r)
+      link2 l' r'
 
-||| Map values and collect the Just results. O(n)
+||| Transform values, removing bindings for which the supplied
+||| function returns Nothing.
+||| Returns Nothing if balancing fails.
 export
 mapMaybe :  (a -> Maybe b)
          -> Map k a
-         -> Map k b
+         -> Maybe (Map k b)
 mapMaybe f =
   mapMaybeWithKey (\_, x => f x)
 
-||| Map keys/values and separate the Left and Right results. O(n)
+||| Transform and partition bindings according to the Left
+||| and Right results of the supplied function.
+||| Returns Nothing if balancing either map fails.
 export
 mapEitherWithKey :  (k -> a -> Either b c)
-                 -> Map k a
-                 -> (Map k b, Map k c)
-mapEitherWithKey f0 t0 =
-  go f0 t0
+                -> Map k a
+                -> Maybe (Map k b, Map k c)
+mapEitherWithKey =
+  go
   where
     go :  (k -> a -> Either b c)
        -> Map k a
-       -> (Map k b, Map k c)
-    go _ Tip              =
-      (Tip, Tip)
-    go f (Bin _ kx x l r) =
+       -> Maybe (Map k b, Map k c)
+    go _ Tip =
+      Just (Tip, Tip)
+    go f (Bin _ kx x l r) = do
+      (l1, l2) <- go f l
+      (r1, r2) <- go f r
       case f kx x of
-        Left  y =>
-          (link kx y (fst $ go f l) (fst $ go f r), link2 (snd $ go f l) (snd $ go f r))
-        Right z =>
-          (link2 (fst $ go f l) (fst $ go f r), link kx z (snd $ go f l) (snd $ go f r))
+        Left y => do
+          t1 <- link kx y l1 r1
+          t2 <- link2 l2 r2
+          Just (t1, t2)
+        Right z => do
+          t1 <- link2 l1 r1
+          t2 <- link kx z l2 r2
+          Just (t1, t2)
 
-||| Map values and separate the Left and Right results. O(n)
+||| Map values and separate the Left and Right results.
+||| Returns Nothing if balancing either map fails.
 export
 mapEither :  (a -> Either b c)
           -> Map k a
-          -> (Map k b, Map k c)
-mapEither f m =
-  mapEitherWithKey (\_, x => f x) m
+          -> Maybe (Map k b, Map k c)
+mapEither f =
+  mapEitherWithKey (\_, x => f x)
 
 --------------------------------------------------------------------------------
 --          Submap
@@ -1044,72 +1087,86 @@ submap' :  Ord a
         => (b -> c -> Bool)
         -> Map a b
         -> Map a c
-        -> Bool
-submap' _ Tip _              =
-  True
-submap' _ _   Tip            =
-  False
+        -> Maybe Bool
+submap' _ Tip _ =
+  Just True
+submap' _ _ Tip =
+  Just False
 submap' f (Bin 1 kx x _ _) t =
   case lookup kx t of
     Just y  =>
-      f x y
+      Just (f x y)
     Nothing =>
-      False
-submap' f (Bin _ kx x l r) t =
-  let (lt,found,gt) = splitLookup kx t
-    in case found of
-         Nothing =>
-           False
-         Just y  =>
-           f x y && size l <= size lt
-                 && size r <= size gt
-                 && submap' f l lt
-                 && submap' f r gt
+      Just False
+submap' f (Bin _ kx x l r) t = do
+  (lt, found, gt) <- splitLookup kx t
+  case found of
+    Nothing =>
+      Just False
+    Just y =>
+      case f x y && size l <= size lt && size r <= size gt of
+        False =>
+          Just False
+        True => do
+          leftSubset <- submap' f l lt
+          case leftSubset of
+            False =>
+              Just False
+            True =>
+              submap' f r gt
 
-||| The expression (isSubmapOfBy f t1 t2) returns True if
-||| all keys in t1 are in tree t2, and when f returns True when
-||| applied to their respective values.
+||| Check whether every binding in the first map has a
+||| corresponding binding in the second map satisfying
+||| the supplied predicate.
+||| Returns Nothing if an internal operation fails.
 export
 isSubmapOfBy :  Ord k
              => (a -> b -> Bool)
              -> Map k a
              -> Map k b
-             -> Bool
+             -> Maybe Bool
 isSubmapOfBy f t1 t2 =
-  size t1 <= size t2 && submap' f t1 t2
+  case size t1 <= size t2 of
+    True  =>
+      submap' f t1 t2
+    False =>
+      Just False
 
-||| This function is defined as (isSubmapOf = isSubmapOfBy (==)).
+||| Check whether the first map is a submap of the second.
+||| Returns Nothing if an internal operation fails.
 export
 isSubmapOf :  Eq v
            => Ord k
            => Map k v
            -> Map k v
-           -> Bool
+           -> Maybe Bool
 isSubmapOf m1 m2 =
   isSubmapOfBy (==) m1 m2
 
-||| Is this a proper submap? (ie. a submap but not equal).
-||| The expression (isProperSubmapOfBy f m1 m2) returns True when
-||| keys m1 and keys m2 are not equal,
-||| all keys in m1 are in m2, and when f returns True when
-||| applied to their respective values.
+||| Check whether the first map is a proper submap of the
+||| second according to the supplied predicate.
+||| Returns Nothing if an internal operation fails.
 export
 isProperSubmapOfBy :  Ord k
                    => (a -> b -> Bool)
                    -> Map k a
                    -> Map k b
-                   -> Bool
+                   -> Maybe Bool
 isProperSubmapOfBy f t1 t2 =
-  size t1 < size t2 && submap' f t1 t2
+  case size t1 < size t2 of
+    True  =>
+      submap' f t1 t2
+    False =>
+      Just False
 
-||| Is this a proper submap? (ie. a submap but not equal).
-||| Defined as (isProperSubmapOf = isProperSubmapOfBy (==)).
+||| Check whether the first map is a proper submap of the second.
+||| Returns Nothing if an internal operation fails.
 export
 isProperSubmapOf :  Eq v
                  => Ord k
                  => Map k v
                  -> Map k v
-                 -> Bool
+                 -> Maybe Bool
 isProperSubmapOf m1 m2 =
   isProperSubmapOfBy (==) m1 m2
 
@@ -1143,191 +1200,169 @@ lookupIndex =
         EQ =>
           Just $ idx + size l
 
-||| Return the index of a key, which is its zero-based index in
-||| the sequence sorted by keys. The index is a number from 0 up to, but not
-||| including, the size of the map. Calls idris_crash when the key is not
-||| a member of the map. O(log n)
+||| Return the zero-based index of a key in key order.
+||| Returns Nothing if the key is not present. O(log n)
 export
 findIndex :  Ord k
           => k
           -> Map k v
-          -> Nat
+          -> Maybe Nat
 findIndex =
-  go 0
-  where
-    go :  Nat
-       -> k
-       -> Map k a
-       -> Nat
-    go _   _ Tip              =
-      assert_total $ idris_crash "Data.Map.findIndex: element is not in the map"
-    go idx k (Bin _ kx _ l r) =
-      case compare k kx of
-        LT =>
-          go idx k l
-        GT =>
-          go (idx + size l + 1) k r
-        EQ =>
-          idx + size l
+  lookupIndex
 
-||| Retrieve an element by its index, i.e. by its zero-based
-||| index in the sequence sorted by keys. If the index is out of range (less
-||| than zero, greater or equal to size of the map), idris_crash is called. O(log n)
+||| Retrieve an element by its zero-based index in key order.
+||| Returns Nothing if the index is out of range. O(log n)
 export
 elemAt :  Nat
        -> Map k v
-       -> (k, v)
-elemAt _ Tip              =
-  assert_total $ idris_crash "Data.Map.elemAt: index out of range"
+       -> Maybe (k, v)
+elemAt _ Tip =
+  Nothing
 elemAt i (Bin _ kx x l r) =
   case compare i (size l) of
-     LT =>
-       elemAt i l
-     GT =>
-       elemAt ((i `minus` (size l)) `minus` 1) r
-     EQ =>
-       (kx,x)
+    LT =>
+      elemAt i l
+    GT =>
+      elemAt ((i `minus` size l) `minus` 1) r
+    EQ =>
+      Just (kx, x)
 
-||| Update the element at index, i.e. by its zero-based index in
-||| the sequence sorted by keys. If the index is out of range (less than zero,
-||| greater or equal to size of the map), idris_crash is called. O(log n)
+||| Update an element at its zero-based index in key order.
+||| If the supplied function returns Nothing, the element
+||| is deleted.
+||| Returns Nothing if the index is out of range or an
+||| internal balancing operation fails. O(log n)
 export
 updateAt :  (k -> v -> Maybe v)
          -> Nat
          -> Map k v
-         -> Map k v
-updateAt f i t =
-  case t of
-    Tip             =>
-      assert_total $ idris_crash "Data.Map.updateAt: index out of range"
-    Bin sx kx x l r =>
-      case compare i (size l) of
-        LT =>
-          balanceR kx x (updateAt f i l) r
-        GT =>
-          balanceL kx x l (updateAt f ((i `minus` (size l)) `minus` 1) r)
-        EQ =>
-          case f kx x of
-            Just x' =>
-              Bin sx kx x' l r
-            Nothing =>
-              glue l r
+         -> Maybe (Map k v)
+updateAt _ _ Tip =
+  Nothing
+updateAt f i (Bin sx kx x l r) =
+  case compare i (size l) of
+    LT => do
+      l' <- updateAt f i l
+      balanceR kx x l' r
+    GT => do
+      r' <- updateAt f ((i `minus` size l) `minus` 1) r
+      balanceL kx x l r'
+    EQ =>
+      case f kx x of
+        Just x' =>
+          Just (Bin sx kx x' l r)
+        Nothing =>
+          glue l r
 
-||| Delete the element at index, i.e. by its zero-based index in
-||| the sequence sorted by keys. If the index is out of range (less than zero,
-||| greater or equal to size of the map), idris_crash is called. O(log n)
+||| Delete an element at its zero-based index in key order.
+||| Returns Nothing if the index is out of range or an
+||| internal balancing operation fails. O(log n)
 export
 deleteAt :  Nat
          -> Map k v
-         -> Map k v
-deleteAt i t =
-  case t of
-    Tip            =>
-      assert_total $ idris_crash "Data.Map.deleteAt: index out of range"
-    Bin _ kx x l r =>
-      case compare i (size l) of
-        LT =>
-          balanceR kx x (deleteAt i l) r
-        GT =>
-          balanceL kx x l (deleteAt ((i `minus` (size l)) `minus` 1) r)
-        EQ =>
-          glue l r
+         -> Maybe (Map k v)
+deleteAt =
+  updateAt (\_, _ => Nothing)
 
-||| Take a given number of entries in key order, beginning
-||| with the smallest keys. O(log n)
+||| Take the first n bindings in ascending key order.
+||| Returns Nothing if balancing fails. O(log n)
 export
 take :  Nat
      -> Map k v
-     -> Map k v
+     -> Maybe (Map k v)
 take i m =
   case i >= size m of
     True  =>
-      m
+      Just m
     False =>
       go i m
   where
     go :  Nat
        -> Map k v
-       -> Map k v
-    go _ Tip              =
-      Tip
+       -> Maybe (Map k v)
+    go _ Tip =
+      Just Tip
     go i (Bin _ kx x l r) =
       case i <= 0 of
-        True  =>
-          Tip
+        True =>
+          Just Tip
         False =>
           case compare i (size l) of
             LT =>
               go i l
-            GT =>
-              link kx x l (go ((i `minus` (size l)) `minus` 1) r)
+            GT => do
+              r' <- go ((i `minus` size l) `minus` 1) r
+              link kx x l r'
             EQ =>
-              l
+              Just l
 
-||| Drop a given number of entries in key order, beginning
-||| with the smallest keys. O(log n)
+||| Drop the first n bindings in ascending key order.
+||| Returns Nothing if balancing fails. O(log n)
 export
 drop :  Nat
      -> Map k v
-     -> Map k v
+     -> Maybe (Map k v)
 drop i m =
   case i >= size m of
     True  =>
-      Tip
+      Just Tip
     False =>
       go i m
   where
     go :  Nat
        -> Map k v
-       -> Map k v
-    go _ Tip              =
-      Tip
-    go i (Bin _ kx x l r) =
+       -> Maybe (Map k v)
+    go _ Tip =
+      Just Tip
+    go i m@(Bin _ kx x l r) =
       case i <= 0 of
-        True  =>
-          m
+        True =>
+          Just m
         False =>
           case compare i (size l) of
-            LT =>
-              link kx x (go i l) r
+            LT => do
+              l' <- go i l
+              link kx x l' r
             GT =>
-              go ((i `minus` (size l)) `minus` 1) r
+              go ((i `minus` size l) `minus` 1) r
             EQ =>
               insertMin kx x r
 
-||| Split a map at a particular index. O(log n)
+||| Split a map at a particular index in ascending key order.
+||| Returns Nothing if balancing fails. O(log n)
 export
 splitAt :  Nat
         -> Map k v
-        -> (Map k v, Map k v)
+        -> Maybe (Map k v, Map k v)
 splitAt i m =
   case i >= size m of
     True  =>
-      (m,Tip)
+      Just (m, Tip)
     False =>
       go i m
   where
     go :  Nat
        -> Map k v
-       -> (Map k v, Map k v)
-    go _ Tip              =
-      (Tip, Tip)
-    go i (Bin _ kx x l r) =
+       -> Maybe (Map k v, Map k v)
+    go _ Tip =
+      Just (Tip, Tip)
+    go i m@(Bin _ kx x l r) =
       case i <= 0 of
-        True  =>
-          (Tip, m)
+        True =>
+          Just (Tip, m)
         False =>
           case compare i (size l) of
-            LT =>
-              case go i l of
-                (ll, lr) =>
-                  (ll, link kx x lr r)
-            GT =>
-              case go ((i `minus` (size l)) `minus` 1) r of
-                (rl, rr) =>
-                  (link kx x l rl, rr)
-            EQ =>
-              (l, insertMin kx x r)
+            LT => do
+              (ll, lr) <- go i l
+              r' <- link kx x lr r
+              Just (ll, r')
+            GT => do
+              (rl, rr) <- go ((i `minus` size l) `minus` 1) r
+              l' <- link kx x l rl
+              Just (l', rr)
+            EQ => do
+              r' <- insertMin kx x r
+              Just (l, r')
 
 --------------------------------------------------------------------------------
 --          Min/Max
@@ -1371,141 +1406,149 @@ lookupMax Tip             =
 lookupMax (Bin _ k v _ r) =
   Just $ lookupMaxSure k v r
 
-||| The minimal key of the map. Calls idris_crash if the map is empty. O(log n)
+||| Retrieve the binding with the smallest key.
+||| Returns Nothing if the map is empty. O(log n)
 export
 findMin :  Map k v
-        -> (k, v)
-findMin t =
-  case lookupMin t of
-    Just r  =>
-      r
-    Nothing =>
-      assert_total $ idris_crash "Data.Map.findMin: empty map has no minimal element"
+        -> Maybe (k, v)
+findMin =
+  lookupMin
 
-||| The maximal key of the map. Calls idris_crash if the map is empty. O(log n)
+||| Retrieve the binding with the largest key.
+||| Returns Nothing if the map is empty. O(log n)
 export
 findMax :  Map k v
-        -> (k, v)
-findMax t =
-  case lookupMax t of
-    Just r  =>
-      r
-    Nothing =>
-      assert_total $ idris_crash "Data.Map.findMax: empty map has no maximal element"
+        -> Maybe (k, v)
+findMax =
+  lookupMax
 
-||| Delete the minimal key. Returns an empty map if the map is empty. O(log n)
+||| Delete the binding with the smallest key.
+||| Returns Just empty if the map is empty.
+||| Returns Nothing if balancing fails. O(log n)
 export
 deleteMin :  Map k v
-          -> Map k v
-deleteMin Tip                 =
-  Tip
-deleteMin (Bin _ _  _ Tip r)  =
-  r
-deleteMin (Bin _ kx x l   r)  =
-  balanceR kx x (deleteMin l) r
+          -> Maybe (Map k v)
+deleteMin Tip =
+  Just Tip
+deleteMin (Bin _ _ _ Tip r) =
+  Just r
+deleteMin (Bin _ kx x l r) = do
+  l' <- deleteMin l
+  balanceR kx x l' r
 
-||| Delete the maximal key. Returns an empty map if the map is empty. O(log n)
+||| Delete the binding with the largest key.
+||| Returns Just empty if the map is empty.
+||| Returns Nothing if balancing fails. O(log n)
 export
 deleteMax :  Map k v
-          -> Map k v
-deleteMax Tip                 =
-  Tip
-deleteMax (Bin _ _  _ l Tip)  =
-  l
-deleteMax (Bin _ kx x l r)    =
-  balanceL kx x l (deleteMax r)
+          -> Maybe (Map k v)
+deleteMax Tip =
+  Just Tip
+deleteMax (Bin _ _ _ l Tip) =
+  Just l
+deleteMax (Bin _ kx x l r) = do
+  r' <- deleteMax r
+  balanceL kx x l r'
 
-||| Retrieves the minimal (key,value) pair of the map, and
-||| the map stripped of that element, or Nothing if passed an empty map. O(log n)
+||| Retrieve the binding with the smallest key and the map
+||| stripped of that binding.
+||| Returns Nothing if the map is empty or deletion fails.
+||| O(log n)
 export
 minViewWithKey :  Map k v
                -> Maybe ((k, v), Map k v)
-minViewWithKey Tip             =
+minViewWithKey Tip =
   Nothing
-minViewWithKey (Bin _ k x l r) =
-  Just $
-    case minViewSure k x l r of
-      MinView' km xm t =>
-        ((km, xm), t)
+minViewWithKey (Bin _ k x l r) = do
+  MinView' km xm t <- minViewSure k x l r
+  Just ((km, xm), t)
 
-||| Delete and find the minimal element. O(log n)
+||| Delete and retrieve the binding with the smallest key.
+||| Returns Nothing if the map is empty or deletion fails.
+||| O(log n)
 export
 deleteFindMin :  Map k v
-              -> ((k, v), Map k v)
-deleteFindMin t =
-  case minViewWithKey t of
-    Just res =>
-      res
-    Nothing  =>
-      (assert_total $ idris_crash "Data.Map.deleteFindMin: can not return the minimal element of an empty map", Tip)
+              -> Maybe ((k, v), Map k v)
+deleteFindMin =
+  minViewWithKey
 
-||| Retrieves the maximal (key,value) pair of the map, and
-||| the map stripped of that element, or Nothing if passed an empty map. O(log n)
+||| Retrieve the binding with the largest key and the map
+||| stripped of that binding.
+||| Returns Nothing if the map is empty or deletion fails.
+||| O(log n)
 export
 maxViewWithKey :  Map k v
                -> Maybe ((k, v), Map k v)
-maxViewWithKey Tip             =
+maxViewWithKey Tip =
   Nothing
-maxViewWithKey (Bin _ k x l r) =
-  Just $
-    case maxViewSure k x l r of
-      MaxView' km xm t =>
-        ((km, xm), t)
+maxViewWithKey (Bin _ k x l r) = do
+  MaxView' km xm t <- maxViewSure k x l r
+  Just ((km, xm), t)
 
-||| Delete and find the maximal element. O(log n)
+||| Delete and retrieve the binding with the largest key.
+||| Returns Nothing if the map is empty or deletion fails.
+||| O(log n)
 export
 deleteFindMax :  Map k v
-              -> ((k, v), Map k v)
-deleteFindMax t =
-  case maxViewWithKey t of
-    Just res =>
-      res
-    Nothing  =>
-      (assert_total $ idris_crash "Data.Map.deleteFindMax: can not return the maximal element of an empty map", Tip)
+              -> Maybe ((k, v), Map k v)
+deleteFindMax =
+  maxViewWithKey
 
-||| Update the value at the minimal key. O(log n)
+||| Update the value associated with the smallest key.
+||| If the supplied function returns Nothing, the binding
+||| is deleted.
+||| Returns Nothing if balancing fails. O(log n)
 export
 updateMinWithKey :  (k -> v -> Maybe v)
                  -> Map k v
-                 -> Map k v
-updateMinWithKey _ Tip                 =
-  Tip
+                 -> Maybe (Map k v)
+updateMinWithKey _ Tip =
+  Just Tip
 updateMinWithKey f (Bin sx kx x Tip r) =
   case f kx x of
-    Nothing => r
-    Just x' => Bin sx kx x' Tip r
-updateMinWithKey f (Bin _ kx x l r)    =
-  balanceR kx x (updateMinWithKey f l) r
+    Nothing =>
+      Just r
+    Just x' =>
+      Just (Bin sx kx x' Tip r)
+updateMinWithKey f (Bin _ kx x l r) = do
+  l' <- updateMinWithKey f l
+  balanceR kx x l' r
 
-||| Update the value at the minimal key. O(log n)
+||| Update the value associated with the smallest key.
+||| Returns Nothing if balancing fails. O(log n)
 export
 updateMin :  (v -> Maybe v)
           -> Map k v
-          -> Map k v
+          -> Maybe (Map k v)
 updateMin f m =
   updateMinWithKey (\_, x => f x) m
 
-||| Update the value at the maximal key. O(log n)
+||| Update the value associated with the largest key.
+||| If the supplied function returns Nothing, the binding
+||| is deleted.
+||| Returns Nothing if balancing fails. O(log n)
 export
 updateMaxWithKey :  (k -> v -> Maybe v)
                  -> Map k v
-                 -> Map k v
-updateMaxWithKey _ Tip                 =
-  Tip
+                 -> Maybe (Map k v)
+updateMaxWithKey _ Tip =
+  Just Tip
 updateMaxWithKey f (Bin sx kx x l Tip) =
   case f kx x of
     Nothing =>
-      l
+      Just l
     Just x' =>
-      Bin sx kx x' l Tip
-updateMaxWithKey f (Bin _ kx x l r)    =
-  balanceL kx x l (updateMaxWithKey f r)
+      Just (Bin sx kx x' l Tip)
+updateMaxWithKey f (Bin _ kx x l r) = do
+  r' <- updateMaxWithKey f r
+  balanceL kx x l r'
 
-||| Update the value at the maximal key. O(log n)
+||| Update the value associated with the largest key.
+||| Returns Nothing if balancing fails. O(log n)
 export
 updateMax :  (v -> Maybe v)
           -> Map k v
-          -> Map k v
+          -> Maybe (Map k v)
 updateMax f m =
   updateMaxWithKey (\_, x => f x) m
 
@@ -1537,127 +1580,153 @@ maxView t =
 --          Combine
 --------------------------------------------------------------------------------
 
-||| The expression (union t1 t2) takes the left-biased union of t1 and t2.
-||| It prefers t1 when duplicate keys are encountered.
+||| Compute the left-biased union of two maps.
+||| Prefers bindings from the first map when duplicate
+||| keys are encountered.
+||| Returns Nothing if balancing fails.
 export
 union :  Eq (Map k v)
       => Eq v
       => Ord k
       => Map k v
       -> Map k v
-      -> Map k v
-union t1                     Tip                 =
-  t1
-union t1                     (Bin _ k x Tip Tip) =
+      -> Maybe (Map k v)
+union t1 Tip =
+  Just t1
+union t1 (Bin _ k x Tip Tip) =
   insertR k x t1
-union (Bin _ k x Tip Tip)    t2                  =
+union (Bin _ k x Tip Tip) t2 =
   insert k x t2
-union Tip                    t2                  =
-  t2
-union t1@(Bin _ k1 x1 l1 r1) t2                  =
-  let (l2, r2) = split k1 t2
-    in case (union l1 l2) == l1 && (union r1 r2) == r1 of
-         True  =>
-           t1
-         False =>
-           link k1 x1 (union l1 l2) (union r1 r2)
+union Tip t2 =
+  Just t2
+union t1@(Bin _ k1 x1 l1 r1) t2 = do
+  (l2, r2) <- split k1 t2
+  l1l2 <- union l1 l2
+  r1r2 <- union r1 r2
+  case l1l2 == l1 && r1r2 == r1 of
+    True  =>
+      Just t1
+    False =>
+      link k1 x1 l1l2 r1r2
 
-||| Union with a combining function.
+||| Compute the union of two maps with a combining function.
+||| The function receives the value from the first map
+||| followed by the value from the second map.
+||| Returns Nothing if balancing fails.
 export
 unionWith :  Ord k
           => (v -> v -> v)
           -> Map k v
           -> Map k v
-          -> Map k v
-unionWith _ t1                  Tip                 =
-  t1
-unionWith f t1                  (Bin _ k x Tip Tip) =
+          -> Maybe (Map k v)
+unionWith _ t1 Tip =
+  Just t1
+unionWith f t1 (Bin _ k x Tip Tip) =
   insertWithR f k x t1
-unionWith f (Bin _ k x Tip Tip) t2                  =
+unionWith f (Bin _ k x Tip Tip) t2 =
   insertWith f k x t2
-unionWith _ Tip                 t2                  =
-  t2
-unionWith f (Bin _ k1 x1 l1 r1) t2                  =
-  let (l2, mb, r2) = splitLookup k1 t2
-    in case mb of
-         Nothing =>
-           link k1 x1 (unionWith f l1 l2) (unionWith f r1 r2)
-         Just x2 =>
-           link k1 (f x1 x2) (unionWith f l1 l2) (unionWith f r1 r2)
+unionWith _ Tip t2 =
+  Just t2
+unionWith f (Bin _ k1 x1 l1 r1) t2 = do
+  (l2, mb, r2) <- splitLookup k1 t2
+  l' <- unionWith f l1 l2
+  r' <- unionWith f r1 r2
+  case mb of
+    Nothing =>
+      link k1 x1 l' r'
+    Just x2 =>
+      link k1 (f x1 x2) l' r'
 
-||| Union with a combining function.
+||| Compute the union of two maps with a combining function
+||| that receives the key and both associated values.
+||| Returns Nothing if balancing fails.
 export
 unionWithKey :  Ord k
              => (k -> v -> v -> v)
              -> Map k v
              -> Map k v
-             -> Map k v
-unionWithKey _ t1                  Tip                 =
-  t1
-unionWithKey f t1                  (Bin _ k x Tip Tip) =
+             -> Maybe (Map k v)
+unionWithKey _ t1 Tip =
+  Just t1
+unionWithKey f t1 (Bin _ k x Tip Tip) =
   insertWithKeyR f k x t1
-unionWithKey f (Bin _ k x Tip Tip) t2                  =
+unionWithKey f (Bin _ k x Tip Tip) t2 =
   insertWithKey f k x t2
-unionWithKey _ Tip                 t2                  =
-  t2
-unionWithKey f (Bin _ k1 x1 l1 r1) t2                  =
-  let (l2, mb, r2) = splitLookup k1 t2
-    in case mb of
-         Nothing =>
-           link k1 x1 (unionWithKey f l1 l2) (unionWithKey f r1 r2)
-         Just x2 =>
-           link k1 (f k1 x1 x2) (unionWithKey f l1 l2) (unionWithKey f r1 r2)
+unionWithKey _ Tip t2 =
+  Just t2
+unionWithKey f (Bin _ k1 x1 l1 r1) t2 = do
+  (l2, mb, r2) <- splitLookup k1 t2
+  l' <- unionWithKey f l1 l2
+  r' <- unionWithKey f r1 r2
+  case mb of
+    Nothing =>
+      link k1 x1 l' r'
+    Just x2 =>
+      link k1 (f k1 x1 x2) l' r'
 
-||| The union of a list of maps.
+||| Compute the left-biased union of a collection of maps.
+||| Returns Nothing if any union operation fails.
 export
 unions :  Eq (Map k v)
        => Eq v
        => Foldable f
        => Ord k
        => f (Map k v)
-       -> Map k v
+       -> Maybe (Map k v)
 unions ts =
-  foldl union empty ts
+  Prelude.foldl
+    (\acc, t => acc >>= \m => union m t)
+    (Just empty)
+    ts
 
-||| The union of a list of maps, with a combining operation.
+||| Compute the union of a collection of maps using a
+||| combining function.
+||| Returns Nothing if any union operation fails.
 export
 unionsWith :  Foldable f
            => Ord k
            => (v -> v -> v)
            -> f (Map k v)
-           -> Map k v
+           -> Maybe (Map k v)
 unionsWith f ts =
-  foldl (unionWith f) empty ts
+  Prelude.foldl
+    (\acc, t => acc >>= \m => unionWith f m t)
+    (Just empty)
+    ts
 
 --------------------------------------------------------------------------------
 --          Difference
 --------------------------------------------------------------------------------
 
-||| Difference of two maps.
-||| Return elements of the first map not existing in the second map.
+||| Return bindings of the first map whose keys are not
+||| present in the second map.
+||| Returns Nothing if balancing fails.
 export
 difference :  Ord k
            => Map k a
            -> Map k b
-           -> Map k a
-difference Tip _                =
-  Tip
-difference t1 Tip               =
-  t1
-difference t1 (Bin _ k _ l2 r2) =
-  let (l1, r1) = split k t1
-    in case size (difference l1 l2) + size (difference r1 r2) == size t1 of
-         True  =>
-           t1
-         False =>
-           link2 (difference l1 l2) (difference r1 r2)
+           -> Maybe (Map k a)
+difference Tip _ =
+  Just Tip
+difference t1 Tip =
+  Just t1
+difference t1 (Bin _ k _ l2 r2) = do
+  (l1, r1) <- split k t1
+  l1l2 <- difference l1 l2
+  r1r2 <- difference r1 r2
+  case size l1l2 + size r1r2 == size t1 of
+    True  =>
+      Just t1
+    False =>
+      link2 l1l2 r1r2
 
 ||| Same as difference.
+||| Returns Nothing if balancing fails.
 export
 (\\) :  Ord k
      => Map k a
      -> Map k b
-     -> Map k a
+     -> Maybe (Map k a)
 m1 \\ m2 =
   difference m1 m2
 
@@ -1665,102 +1734,127 @@ m1 \\ m2 =
 --          Intersection
 --------------------------------------------------------------------------------
 
-||| Intersection of two maps.
-||| Return data in the first map for the keys existing in both maps.
+||| Return bindings from the first map whose keys are
+||| present in both maps.
+||| Returns Nothing if balancing fails.
 export
 intersection :  Eq (Map k a)
              => Ord k
              => Map k a
              -> Map k b
-             -> Map k a
-intersection Tip                  _   =
-  Tip
-intersection _                    Tip =
-  Tip
-intersection t1@(Bin _ k x l1 r1) t2  =
-  case splitMember k t2 of
-    (l2, True, r2)  =>
-      case (intersection l1 l2) == l1 && (intersection r1 r2) == r1 of
+             -> Maybe (Map k a)
+intersection Tip _ =
+  Just Tip
+intersection _ Tip =
+  Just Tip
+intersection t1@(Bin _ k x l1 r1) t2 = do
+  (l2, found, r2) <- splitMember k t2
+  l1l2 <- intersection l1 l2
+  r1r2 <- intersection r1 r2
+  case found of
+    True =>
+      case l1l2 == l1 && r1r2 == r1 of
         True  =>
-          t1
+          Just t1
         False =>
-          link k x (intersection l1 l2) (intersection r1 r2)
-    (l2, False, r2) =>
-      link2 (intersection l1 l2) (intersection r1 r2)
+          link k x l1l2 r1r2
+    False =>
+      link2 l1l2 r1r2
 
-||| Intersection with a combining function.
+||| Compute the intersection of two maps using a function
+||| to combine the values associated with common keys.
+||| Returns Nothing if balancing fails.
 export
 intersectionWith :  Ord k
                  => (a -> b -> c)
                  -> Map k a
                  -> Map k b
-                 -> Map k c
-intersectionWith f Tip                _   =
-  Tip
-intersectionWith f _                  Tip =
-  Tip
-intersectionWith f (Bin _ k x1 l1 r1) t2  =
-  case splitLookup k t2 of
-    (l2, Just x2, r2) =>
-      link k (f x1 x2) (intersectionWith f l1 l2) (intersectionWith f r1 r2)
-    (l2, Nothing, r2) =>
-      link2 (intersectionWith f l1 l2) (intersectionWith f r1 r2)
+                 -> Maybe (Map k c)
+intersectionWith _ Tip _ =
+  Just Tip
+intersectionWith _ _ Tip =
+  Just Tip
+intersectionWith f (Bin _ k x1 l1 r1) t2 = do
+  (l2, mb, r2) <- splitLookup k t2
+  l' <- intersectionWith f l1 l2
+  r' <- intersectionWith f r1 r2
+  case mb of
+    Just x2 =>
+      link k (f x1 x2) l' r'
+    Nothing =>
+      link2 l' r'
 
-||| Intersection with a combining function.
+||| Compute the intersection of two maps using a function
+||| to combine common keys and their associated values.
+||| Returns Nothing if balancing fails.
 export
 intersectionWithKey :  Ord k
                     => (k -> a -> b -> c)
                     -> Map k a
                     -> Map k b
-                    -> Map k c
-intersectionWithKey f Tip                _   =
-  Tip
-intersectionWithKey f _                  Tip =
-  Tip
-intersectionWithKey f (Bin _ k x1 l1 r1) t2  =
-  case splitLookup k t2 of
-    (l2, Just x2, r2) =>
-      link k (f k x1 x2) (intersectionWithKey f l1 l2) (intersectionWithKey f r1 r2)
-    (l2, Nothing, r2) =>
-      link2 (intersectionWithKey f l1 l2) (intersectionWithKey f r1 r2)
+                    -> Maybe (Map k c)
+intersectionWithKey _ Tip _ =
+  Just Tip
+intersectionWithKey _ _ Tip =
+  Just Tip
+intersectionWithKey f (Bin _ k x1 l1 r1) t2 = do
+  (l2, mb, r2) <- splitLookup k t2
+  l' <- intersectionWithKey f l1 l2
+  r' <- intersectionWithKey f r1 r2
+  case mb of
+    Just x2 =>
+      link k (f k x1 x2) l' r'
+    Nothing =>
+      link2 l' r'
 
 --------------------------------------------------------------------------------
 --          Disjoint
 --------------------------------------------------------------------------------
 
-||| Check whether the key sets of two
-||| maps are disjoint (i.e., their intersection is empty).
+||| Check whether the key sets of two maps are disjoint.
+||| Returns Nothing if an internal balancing operation fails.
 export
 disjoint :  Ord k
          => Map k a
          -> Map k b
-         -> Bool
-disjoint Tip             _   =
-  True
-disjoint _               Tip =
-  True
-disjoint (Bin 1 k _ _ _) t   =
-  k `notMember` t
-disjoint (Bin _ k _ l r) t   =
-  let (lt,found,gt) = splitMember k t
-    in not found && disjoint l lt && disjoint r gt
+         -> Maybe Bool
+disjoint Tip _ =
+  Just True
+disjoint _ Tip =
+  Just True
+disjoint (Bin 1 k _ _ _) t =
+  Just (k `notMember` t)
+disjoint (Bin _ k _ l r) t = do
+  (lt, found, gt) <- splitMember k t
+  case found of
+    True =>
+      Just False
+    False => do
+      leftDisjoint <- disjoint l lt
+      case leftDisjoint of
+        False =>
+          Just False
+        True =>
+          disjoint r gt
 
 --------------------------------------------------------------------------------
 --          Compose
 --------------------------------------------------------------------------------
 
-||| Relate the keys of one map to the values of
-||| the other, by using the values of the former as keys for lookups in the latter.
-||| O(n * log(m)), where m is the size of the first argument.
+||| Relate the keys of one map to the values of another,
+||| using the values of the former as keys for lookups
+||| in the latter.
+||| Returns Nothing if balancing fails.
+||| O(n * log m), where m is the size of the first map.
 export
 compose :  Ord b
         => Map b c
         -> Map a b
-        -> Map a c
+        -> Maybe (Map a c)
 compose bc ab =
   case null bc of
     True  =>
-      empty
+      Just empty
     False =>
       mapMaybe ((!?) bc) ab
 
@@ -1868,19 +1962,21 @@ toList =
   toAscList
 
 ||| Build a map from a list of key/value pairs.
-||| If the list contains more than one value for the same key, the last value
-||| for the key is retained.
-||| If the keys of the list are ordered, a linear-time implementation is used. O(n * log(n))
+||| If the list contains more than one value for the same key,
+||| the last value for the key is retained.
+||| If the keys are strictly ascending, a linear-time
+||| implementation is used.
+||| Returns Nothing if balancing fails.
 export
 fromList :  Ord k
          => Eq v
          => Eq (Map k v)
          => List (k, v)
-         -> Map k v
-fromList Nil                =
-  Tip
-fromList ((kx, x) :: [])    =
-  Bin 1 kx x Tip Tip
+         -> Maybe (Map k v)
+fromList [] =
+  Just Tip
+fromList ((kx, x) :: []) =
+  Just (Bin 1 kx x Tip Tip)
 fromList ((kx0, x0) :: xs0) =
   case notOrdered kx0 xs0 of
     True  =>
@@ -1892,60 +1988,75 @@ fromList ((kx0, x0) :: xs0) =
                => a
                -> List (a, b)
                -> Bool
-    notOrdered _  []             =
+    notOrdered _ [] =
       False
     notOrdered kx ((ky, _) :: _) =
       kx >= ky
     fromList' :  Map k v
               -> List (k, v)
-              -> Map k v
-    fromList' t0 xs =
-      foldl (\t, (k, x) => insert k x t) t0 xs
+              -> Maybe (Map k v)
+    fromList' t [] =
+      Just t
+    fromList' t ((k, x) :: xs) = do
+      t' <- insert k x t
+      fromList' t' xs
     create :  Nat
            -> List (k, v)
-           -> (Map k v, List (k, v), List (k, v))
-    create _ []                  =
-      (Tip, [], [])
+           -> Maybe (Map k v, List (k, v), List (k, v))
+    create _ [] =
+      Just (Tip, [], [])
     create s xs@((kx, x) :: xss) =
       case s == 1 of
-        True  =>
+        True =>
           case notOrdered kx xss of
             True  =>
-              (Bin 1 kx x Tip Tip, [], xss)
+              Just (Bin 1 kx x Tip Tip, [], xss)
             False =>
-              (Bin 1 kx x Tip Tip, xss, [])
-        False =>
-          let create' = assert_total $ create (integerToNat ((natToInteger s) `shiftR` 1)) xs
-            in case create' of
-                 res@(_, []                 , _)  =>
-                   res
-                 (l    , [(ky, y)]          , zs) =>
-                   (insertMax ky y l, [], zs)
-                 (l    , ys@((ky, y) :: yss), _)  =>
-                   case notOrdered ky yss of
-                     True  =>
-                       (l, [], ys)
-                     False =>
-                       let (r, zs, ws) = assert_total $ create (integerToNat ((natToInteger s) `shiftR` 1)) yss
-                         in (link ky y l r, zs, ws)
+              Just (Bin 1 kx x Tip Tip, xss, [])
+        False => do
+          res <- assert_total $
+            create (integerToNat (natToInteger s `shiftR` 1)) xs
+          case res of
+            (_, [], _) =>
+              Just res
+            (l, [(ky, y)], zs) => do
+              l' <- insertMax ky y l
+              Just (l', [], zs)
+            (l, ys@((ky, y) :: yss), _) =>
+              case notOrdered ky yss of
+                True =>
+                  Just (l, [], ys)
+                False => do
+                  (r, zs, ws) <- assert_total $
+                    create
+                      (integerToNat (natToInteger s `shiftR` 1))
+                      yss
+                  t <- link ky y l r
+                  Just (t, zs, ws)
     go :  Nat
        -> Map k v
        -> List (k, v)
-       -> Map k v
-    go _ t []                  =
-      t
-    go _ t ((kx, x) :: [])     =
+       -> Maybe (Map k v)
+    go _ t [] =
+      Just t
+    go _ t ((kx, x) :: []) =
       insertMax kx x t
     go s l xs@((kx, x) :: xss) =
       case notOrdered kx xss of
-        True  =>
+        True =>
           fromList' l xs
-        False =>
-          case create s xss of
-            (r, ys, []) =>
-              assert_total $ go (integerToNat ((natToInteger s) `shiftL` 1)) (link kx x l r) ys
-            (r, _,  ys) =>
-              fromList' (link kx x l r) ys
+        False => do
+          (r, ys, zs) <- create s xss
+          t <- link kx x l r
+          case zs of
+            [] =>
+              assert_total $
+                go
+                  (integerToNat (natToInteger s `shiftL` 1))
+                  t
+                  ys
+            _ =>
+              fromList' t zs
 
 --------------------------------------------------------------------------------
 --          Keys

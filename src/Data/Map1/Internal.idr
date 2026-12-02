@@ -112,33 +112,52 @@ queryMap f (MkMap1 (MkMapStore1 ref) i) t =
       MkMapStoreState _ maps = state
     in (f <$> getAt i maps) # t
 
-||| Atomically modify an existing container, False means invalid handle.
+||| Atomically modify an existing container.
+||| False means an invalid handle or a failed modification.
+||| On failure, the store remains unchanged.
 export
-modifyMap : (Map k v -> Map k v) -> Map1 s region k v -> F1 s Bool
+modifyMap :  (Map k v -> Maybe (Map k v))
+          -> Map1 s region k v
+          -> F1 s Bool
 modifyMap f (MkMap1 (MkMapStore1 ref) i) t =
   casupdate1 ref
     (\state@(MkMapStoreState next maps) =>
       case getAt i maps of
-        Nothing  => (state, False)
+        Nothing =>
+          (state, False)
         Just old =>
-          case replaceAt i (f old) maps of
-            Nothing      => (state, False)
-            Just updated => (MkMapStoreState next updated, True)
+          case f old of
+            Nothing =>
+              (state, False)
+            Just new =>
+              case replaceAt i new maps of
+                Nothing =>
+                  (state, False)
+                Just updated =>
+                  (MkMapStoreState next updated, True)
     ) t
 
 ||| Atomically update a container and return the committed result.
+||| Returns Nothing for an invalid handle or a failed update.
+||| On failure, the store remains unchanged.
 export
-updateMap : (Map k v -> (Map k v, b))
-          -> Map1 s region k v -> F1 s (Maybe b)
+updateMap :  (Map k v -> Maybe (Map k v, b))
+          -> Map1 s region k v
+          -> F1 s (Maybe b)
 updateMap f (MkMap1 (MkMapStore1 ref) i) t =
   casupdate1 ref
     (\state@(MkMapStoreState next maps) =>
       case getAt i maps of
-        Nothing  => (state, Nothing)
+        Nothing =>
+          (state, Nothing)
         Just old =>
-          let (new, result) = f old
-           in case replaceAt i new maps of
-                Nothing      => (state, Nothing)
+          case f old of
+            Nothing =>
+              (state, Nothing)
+            Just (new, result) =>
+              case replaceAt i new maps of
+                Nothing =>
+                  (state, Nothing)
                 Just updated =>
                   (MkMapStoreState next updated, Just result)
     ) t
@@ -155,29 +174,55 @@ queryMaps f (MkMap1 (MkMapStore1 ref) i) (MkMap1 _ j) t =
          (Just first, Just second) => Just (f first second) # t
          _ => Nothing # t
 
+||| Apply a fallible query to two containers from one snapshot.
+||| Both handles must belong to the same store.
+||| Returns Nothing for invalid handles or a failed query.
+export
+queryMapsChecked :  (Map k v -> Map k v -> Maybe b)
+                 -> Map1 s region k v
+                 -> Map1 s region k v
+                 -> F1 s (Maybe b)
+queryMapsChecked f first second t =
+  let result # t := queryMaps f first second t
+    in (result >>= id) # t
+
 ||| Atomically modify the first of two containers in one CAS.
 ||| Both handles must belong to the same store.
+||| False means an invalid handle or a failed modification.
+||| On failure, the store remains unchanged.
 export
-modifyMaps : (Map k v -> Map k v -> Map k v)
-            -> Map1 s region k v -> Map1 s region k v -> F1 s Bool
+modifyMaps :  (Map k v -> Map k v -> Maybe (Map k v))
+           -> Map1 s region k v
+           -> Map1 s region k v
+           -> F1 s Bool
 modifyMaps f (MkMap1 (MkMapStore1 ref) i) (MkMap1 _ j) t =
   casupdate1 ref
     (\state@(MkMapStoreState next maps) =>
       case (getAt i maps, getAt j maps) of
         (Just first, Just second) =>
-          case replaceAt i (f first second) maps of
-            Nothing      => (state, False)
-            Just updated => (MkMapStoreState next updated, True)
-        _ => (state, False)
+          case f first second of
+            Nothing =>
+              (state, False)
+            Just new =>
+              case replaceAt i new maps of
+                Nothing =>
+                  (state, False)
+                Just updated =>
+                  (MkMapStoreState next updated, True)
+        _ =>
+          (state, False)
     ) t
 
 ||| Atomically update two distinct containers and return a result.
-||| Identical handles and invalid identifiers return Nothing.
+||| Identical handles, invalid identifiers and failed updates
+||| return Nothing.
 ||| Both handles must belong to the same store.
+||| On failure, both containers remain unchanged.
 export
-updateMaps :
-     (Map k v -> Map k v -> (Map k v, Map k v, b))
-  -> Map1 s region k v -> Map1 s region k v -> F1 s (Maybe b)
+updateMaps :  (Map k v -> Map k v -> Maybe (Map k v, Map k v, b))
+           -> Map1 s region k v
+           -> Map1 s region k v
+           -> F1 s (Maybe b)
 updateMaps f (MkMap1 (MkMapStore1 ref) i) (MkMap1 _ j) t =
   casupdate1 ref
     (\state@(MkMapStoreState next maps) =>
@@ -185,15 +230,21 @@ updateMaps f (MkMap1 (MkMapStore1 ref) i) (MkMap1 _ j) t =
         then (state, Nothing)
         else case (getAt i maps, getAt j maps) of
           (Just first, Just second) =>
-            let (first', second', result) = f first second
-             in case replaceAt i first' maps of
-                  Nothing      => (state, Nothing)
+            case f first second of
+              Nothing =>
+                (state, Nothing)
+              Just (first', second', result) =>
+                case replaceAt i first' maps of
+                  Nothing =>
+                    (state, Nothing)
                   Just updated =>
                     case replaceAt j second' updated of
-                      Nothing         => (state, Nothing)
+                      Nothing =>
+                        (state, Nothing)
                       Just resultMaps =>
                         (MkMapStoreState next resultMaps, Just result)
-          _ => (state, Nothing)
+          _ =>
+            (state, Nothing)
     ) t
 
 --------------------------------------------------------------------------------
