@@ -62,20 +62,10 @@ updateSortedMap n = do
           Just $ x * x
 
 export
-lookupSortedMap : Nat -> SortedMap Nat Nat
-lookupSortedMap n = do
-  let m = SM.fromList $ map (\x => (x,plus x 1)) [0..n]
-      v = SM.lookup 0 m
-      v = SM.lookup 1 m
-      v = SM.lookup 2 m
-      v = SM.lookup 3 m
-      v = SM.lookup 4 m
-      v = SM.lookup 5 m
-      v = SM.lookup 6 m
-      v = SM.lookup 0 m
-      v = SM.lookup 8 m
-      v = SM.lookup 9 m
-  m
+lookupSortedMap : Nat -> List (Maybe Nat)
+lookupSortedMap n =
+  let m = createSortedMap n
+    in map (\k => SM.lookup k m) [0..9]
 
 export
 keysSortedMap : Nat -> List Nat

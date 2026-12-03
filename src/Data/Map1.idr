@@ -56,15 +56,26 @@ singleton :  k
 singleton k v store t =
   fromMap store (Data.Map.Internal.singleton k v) t
 
-||| Allocate a map from a list. Duplicate keys use Data.Map semantics.
+||| Allocate a map from a list.
+||| If the list contains more than one value for the same key,
+||| the last value for the key is retained.
+||| Returns Nothing if map construction fails.
+||| On failure, no identifier is allocated and the store
+||| remains unchanged.
 export
 fromList :  Ord k
          => Eq v
          => Eq (Map k v)
          => List (k, v)
          -> MapStore1 s region k v
-         -> F1 s (Map1 s region k v)
-fromList xs store t = fromMap store (Data.Map.fromList xs) t
+         -> F1 s (Maybe (Map1 s region k v))
+fromList xs store t =
+  case Data.Map.fromList xs of
+    Nothing =>
+      Nothing # t
+    Just m =>
+      let result # t := fromMap store m t
+        in Just result # t
 
 --------------------------------------------------------------------------------
 --          Conversion
@@ -79,19 +90,22 @@ freeze = queryMap id
 --          Insertion
 --------------------------------------------------------------------------------
 
-||| Atomically perform insert, False means invalid handle.
+||| Atomically perform insert.
+||| False means an invalid handle or failed insertion.
 export
 insert :  Eq (Map k v) => Eq v => Ord k => k -> v -> Map1 s region k v -> F1 s Bool
 insert =
   \k => \v => modifyMap (Data.Map.insert k v)
 
-||| Atomically perform insertWith, False means invalid handle.
+||| Atomically perform insertWith.
+||| False means an invalid handle or failed insertion.
 export
 insertWith :  Ord k => (v -> v -> v) -> k -> v -> Map1 s region k v -> F1 s Bool
 insertWith =
   \f => \k => \v => modifyMap (Data.Map.insertWith f k v)
 
-||| Atomically perform insertWithKey, False means invalid handle.
+||| Atomically perform insertWithKey.
+||| False means an invalid handle or failed insertion.
 export
 insertWithKey :  Ord k
               => (k -> v -> v -> v)
@@ -100,71 +114,92 @@ insertWithKey =
   \f => \k => \v => modifyMap (Data.Map.insertWithKey f k v)
 
 ||| Atomically insert and return the previous value, when present.
-||| Outer Nothing means invalid handle, inner Nothing means no old value.
+||| Outer Nothing means an invalid handle or failed insertion.
+||| Inner Nothing means the key was not previously present.
+||| On failure, the map remains unchanged.
 export
-insertLookupWithKey : Ord k
+insertLookupWithKey :  Ord k
                     => (k -> v -> v -> v)
                     -> k
                     -> v
                     -> Map1 s region k v
                     -> F1 s (Maybe (Maybe v))
 insertLookupWithKey f k v =
-  updateMap (\m =>
-    let (old, m') = Data.Map.insertLookupWithKey f k v m
-      in (m', old))
+  updateMap (\m => do
+    (old, m') <- Data.Map.insertLookupWithKey f k v m
+    Just (m', old))
 
 --------------------------------------------------------------------------------
 --          Deletion/Update
 --------------------------------------------------------------------------------
 
-||| Atomically perform delete, False means invalid handle.
+||| Atomically perform delete.
+||| False means an invalid handle or failed deletion.
 export
 delete :  Eq (Map k v) => Eq k => Ord k => k -> Map1 s region k v -> F1 s Bool
 delete =
   \k => modifyMap (Data.Map.delete k)
 
-||| Atomically perform adjust, False means invalid handle.
+||| Atomically adjust the value associated with a key.
+||| False means an invalid handle.
 export
-adjust :  Ord k => (v -> v) -> k -> Map1 s region k v -> F1 s Bool
+adjust :  Ord k
+       => (v -> v)
+       -> k
+       -> Map1 s region k v
+       -> F1 s Bool
 adjust =
-  \f => \k => modifyMap (Data.Map.adjust f k)
+  \f => \k => modifyMap (Just . Data.Map.adjust f k)
 
-||| Atomically perform adjustWithKey, False means invalid handle.
+||| Atomically adjust the value associated with a key.
+||| The supplied function also receives the key.
+||| False means an invalid handle.
 export
-adjustWithKey :  Ord k => (k -> v -> v) -> k -> Map1 s region k v -> F1 s Bool
+adjustWithKey :  Ord k
+              => (k -> v -> v)
+              -> k
+              -> Map1 s region k v
+              -> F1 s Bool
 adjustWithKey =
-  \f => \k => modifyMap (Data.Map.adjustWithKey f k)
+  \f => \k => modifyMap (Just . Data.Map.adjustWithKey f k)
 
-||| Atomically perform update, False means invalid handle.
+||| Atomically perform update.
+||| False means an invalid handle or failed update.
 export
 update :  Ord k => (v -> Maybe v) -> k -> Map1 s region k v -> F1 s Bool
 update =
   \f => \k => modifyMap (Data.Map.update f k)
 
-||| Atomically perform updateWithKey, False means invalid handle.
+||| Atomically perform updateWithKey.
+||| False means an invalid handle or failed update.
 export
 updateWithKey :  Ord k => (k -> v -> Maybe v) -> k -> Map1 s region k v -> F1 s Bool
 updateWithKey =
   \f => \k => modifyMap (Data.Map.updateWithKey f k)
 
-||| Atomically perform alter, False means invalid handle.
+||| Atomically perform alter.
+||| False means an invalid handle or failed update.
 export
 alter :  Ord k => (Maybe v -> Maybe v) -> k -> Map1 s region k v -> F1 s Bool
 alter =
   \f => \k => modifyMap (Data.Map.alter f k)
 
-||| Update an existing key and return its previous or replacement value.
-||| The outer Nothing means an invalid map handle.
+||| Atomically update an existing binding and return its value.
+||| Returns the replacement value when updated, or the previous
+||| value when deleted.
+||| Outer Nothing means an invalid handle or failed update.
+||| Inner Nothing means the key was absent.
+||| On failure, the map remains unchanged.
 export
-updateLookupWithKey : Ord k
+updateLookupWithKey :  Ord k
                     => (k -> v -> Maybe v)
                     -> k
                     -> Map1 s region k v
                     -> F1 s (Maybe (Maybe v))
 updateLookupWithKey f k =
-  updateMap (\m =>
-    let (value, m') = Data.Map.updateLookupWithKey f k m
-      in (m', value))
+  updateMap (\m => do
+    (value, m') <- Data.Map.updateLookupWithKey f k m
+    Just (m', value))
 
 --------------------------------------------------------------------------------
 --          Query
@@ -260,23 +295,34 @@ atList (S k) (_ :: xs) = atList k xs
 atList _ [] = Nothing
 
 ||| Retrieve the indexed key/value pair if present.
-||| Outer Nothing indicates an invalid map handle.
+||| Outer Nothing means an invalid handle.
+||| Inner Nothing means the index is out of range.
+||| O(log n) tree lookup.
 export
-elemAt : Nat -> Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
-elemAt i = queryMap (atList i . Data.Map.toAscList)
+elemAt :  Nat
+       -> Map1 s region k v
+       -> F1 s (Maybe (Maybe (k, v)))
+elemAt i =
+  queryMap (Data.Map.elemAt i)
 
 ||| Atomically update an entry by index, if it exists.
-||| Just False means out of range, Nothing means invalid map handle.
+||| Returns Nothing for an invalid handle or failed update.
+||| Returns Just False if the index is out of range.
+||| Returns Just True if the entry was updated or deleted.
+||| On failure, the map remains unchanged.
 export
-updateAt : (k -> v -> Maybe v)
+updateAt :  (k -> v -> Maybe v)
          -> Nat
          -> Map1 s region k v
          -> F1 s (Maybe Bool)
 updateAt f i =
   updateMap (\m =>
-    case atList i (Data.Map.toAscList m) of
-      Nothing => (m, False)
-      Just _  => (Data.Map.updateAt f i m, True))
+    case i < Data.Map.Internal.size m of
+      False =>
+        Just (m, False)
+      True => do
+        m' <- Data.Map.updateAt f i m
+        Just (m', True))
 
 --------------------------------------------------------------------------------
 --          Min/Max
@@ -306,37 +352,49 @@ findMax :  Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
 findMax =
   queryMap Data.Map.lookupMax
 
-||| Atomically perform deleteMin, an False means invalid handle.
+||| Atomically remove the minimum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed removal.
 export
 deleteMin :  Map1 s region k v -> F1 s Bool
 deleteMin =
   modifyMap Data.Map.deleteMin
 
-||| Atomically perform deleteMax, an False means invalid handle.
+||| Atomically remove the maximum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed removal.
 export
 deleteMax :  Map1 s region k v -> F1 s Bool
 deleteMax =
   modifyMap Data.Map.deleteMax
 
-||| Atomically perform updateMin, an False means invalid handle.
+||| Atomically update the minimum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed update.
 export
 updateMin :  (v -> Maybe v) -> Map1 s region k v -> F1 s Bool
 updateMin =
   \f => modifyMap (Data.Map.updateMin f)
 
-||| Atomically perform updateMax, an False means invalid handle.
+||| Atomically update the maximum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed update.
 export
 updateMax :  (v -> Maybe v) -> Map1 s region k v -> F1 s Bool
 updateMax =
   \f => modifyMap (Data.Map.updateMax f)
 
-||| Atomically perform updateMinWithKey, an False means invalid handle.
+||| Atomically update the minimum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed update.
 export
 updateMinWithKey :  (k -> v -> Maybe v) -> Map1 s region k v -> F1 s Bool
 updateMinWithKey =
   \f => modifyMap (Data.Map.updateMinWithKey f)
 
-||| Atomically perform updateMaxWithKey, an False means invalid handle.
+||| Atomically update the maximum entry.
+||| Empty maps remain unchanged.
+||| False means an invalid handle or failed update.
 export
 updateMaxWithKey :  (k -> v -> Maybe v) -> Map1 s region k v -> F1 s Bool
 updateMaxWithKey =
@@ -346,56 +404,85 @@ updateMaxWithKey =
 --          Views
 --------------------------------------------------------------------------------
 
-||| Atomically remove and return the minimum entry.
-||| Outer Nothing means invalid handle, inner Nothing means empty map.
+||| Atomically remove and return the value of the minimum entry.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
+||| On failure, the map remains unchanged.
 export
-minView : Map1 s region k v -> F1 s (Maybe (Maybe v))
+minView :  Map1 s region k v
+        -> F1 s (Maybe (Maybe v))
 minView =
   updateMap (\m =>
-    case Data.Map.minView m of
-      Nothing => (m, Nothing)
-      Just (value, m') => (m', Just value))
+    case Data.Map.null m of
+      True =>
+        Just (m, Nothing)
+      False => do
+        (value, m') <- Data.Map.minView m
+        Just (m', Just value))
 
-||| Atomically remove and return the maximum entry.
-||| Outer Nothing means invalid handle, inner Nothing means empty map.
+||| Atomically remove and return the value of the maximum entry.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
+||| On failure, the map remains unchanged.
 export
-maxView : Map1 s region k v -> F1 s (Maybe (Maybe v))
+maxView :  Map1 s region k v
+        -> F1 s (Maybe (Maybe v))
 maxView =
   updateMap (\m =>
-    case Data.Map.maxView m of
-      Nothing => (m, Nothing)
-      Just (value, m') => (m', Just value))
+    case Data.Map.null m of
+      True =>
+        Just (m, Nothing)
+      False => do
+        (value, m') <- Data.Map.maxView m
+        Just (m', Just value))
 
-||| Atomically remove and return the minimum entry.
-||| Outer Nothing means invalid handle, inner Nothing means empty map.
+||| Atomically remove and return the minimum key/value pair.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
+||| On failure, the map remains unchanged.
 export
-minViewWithKey : Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
+minViewWithKey :  Map1 s region k v
+               -> F1 s (Maybe (Maybe (k, v)))
 minViewWithKey =
   updateMap (\m =>
-    case Data.Map.minViewWithKey m of
-      Nothing => (m, Nothing)
-      Just (value, m') => (m', Just value))
+    case Data.Map.null m of
+      True =>
+        Just (m, Nothing)
+      False => do
+        (value, m') <- Data.Map.minViewWithKey m
+        Just (m', Just value))
 
-||| Atomically remove and return the maximum entry.
-||| Outer Nothing means invalid handle, inner Nothing means empty map.
+||| Atomically remove and return the maximum key/value pair.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
+||| On failure, the map remains unchanged.
 export
-maxViewWithKey : Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
+maxViewWithKey :  Map1 s region k v
+               -> F1 s (Maybe (Maybe (k, v)))
 maxViewWithKey =
   updateMap (\m =>
-    case Data.Map.maxViewWithKey m of
-      Nothing => (m, Nothing)
-      Just (value, m') => (m', Just value))
+    case Data.Map.null m of
+      True =>
+        Just (m, Nothing)
+      False => do
+        (value, m') <- Data.Map.maxViewWithKey m
+        Just (m', Just value))
 
-
-||| Total deleteFindMin, an returns Nothing when the map is empty.
+||| Atomically remove and return the minimum key/value pair.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
 export
-deleteFindMin :  Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
+deleteFindMin :  Map1 s region k v
+              -> F1 s (Maybe (Maybe (k, v)))
 deleteFindMin =
   minViewWithKey
 
-||| Total deleteFindMax, an returns Nothing when the map is empty.
+||| Atomically remove and return the maximum key/value pair.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the map is empty.
 export
-deleteFindMax :  Map1 s region k v -> F1 s (Maybe (Maybe (k, v)))
+deleteFindMax :  Map1 s region k v
+              -> F1 s (Maybe (Maybe (k, v)))
 deleteFindMax =
   maxViewWithKey
 
@@ -403,19 +490,22 @@ deleteFindMax =
 --          Combine
 --------------------------------------------------------------------------------
 
-||| Atomically perform union on two maps sharing one store.
+||| Atomically compute union within one store.
+||| False means an invalid handle or failed union.
 export
 union :  Eq (Map k v) => Eq v => Ord k => Map1 s region k v -> Map1 s region k v -> F1 s Bool
 union =
   modifyMaps Data.Map.union
 
-||| Atomically perform unionWith on two maps sharing one store.
+||| Atomically compute union within one store.
+||| False means an invalid handle or failed union.
 export
 unionWith :  Ord k => (v -> v -> v) -> Map1 s region k v -> Map1 s region k v -> F1 s Bool
 unionWith =
   \f => modifyMaps (Data.Map.unionWith f)
 
-||| Atomically perform unionWithKey on two maps sharing one store.
+||| Atomically compute union within one store.
+||| False means an invalid handle or failed union.
 export
 unionWithKey :  Ord k
              => (k -> v -> v -> v)
@@ -423,13 +513,15 @@ unionWithKey :  Ord k
 unionWithKey =
   \f => modifyMaps (Data.Map.unionWithKey f)
 
-||| Atomically perform difference on two maps sharing one store.
+||| Atomically compute difference within one store.
+||| False means an invalid handle or failed difference.
 export
 difference :  Ord k => Map1 s region k v -> Map1 s region k v -> F1 s Bool
 difference =
   modifyMaps Data.Map.difference
 
-||| Atomically perform intersection on two maps sharing one store.
+||| Atomically compute intersection within one store.
+||| False means an invalid handle or failed intersection.
 export
 intersection :  Eq (Map k v) => Ord k => Map1 s region k v -> Map1 s region k v -> F1 s Bool
 intersection =
@@ -446,43 +538,62 @@ swap = Data.Map1.Internal.swapMaps
 --------------------------------------------------------------------------------
 
 ||| Compare maps via isSubmapOf in one atomic snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isSubmapOf :  Eq v => Ord k => Map1 s region k v -> Map1 s region k v -> F1 s (Maybe Bool)
+isSubmapOf :  Eq v
+           => Ord k
+           => Map1 s region k v
+           -> Map1 s region k v
+           -> F1 s (Maybe Bool)
 isSubmapOf =
-  queryMaps Data.Map.isSubmapOf
+  queryMapsChecked Data.Map.isSubmapOf
 
 ||| Compare maps via isProperSubmapOf in one atomic snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isProperSubmapOf :  Eq v => Ord k
-                 => Map1 s region k v -> Map1 s region k v -> F1 s (Maybe Bool)
+isProperSubmapOf :  Eq v
+                 => Ord k
+                 => Map1 s region k v
+                 -> Map1 s region k v
+                 -> F1 s (Maybe Bool)
 isProperSubmapOf =
-  queryMaps Data.Map.isProperSubmapOf
+  queryMapsChecked Data.Map.isProperSubmapOf
 
 ||| Compare maps via isSubmapOfBy in one atomic snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isSubmapOfBy :  Ord k => (v -> v -> Bool)
-             -> Map1 s region k v -> Map1 s region k v -> F1 s (Maybe Bool)
+isSubmapOfBy :  Ord k
+             => (v -> v -> Bool)
+             -> Map1 s region k v
+             -> Map1 s region k v
+             -> F1 s (Maybe Bool)
 isSubmapOfBy =
-  \f => queryMaps (Data.Map.isSubmapOfBy f)
+  \f => queryMapsChecked (Data.Map.isSubmapOfBy f)
 
 ||| Compare maps via isProperSubmapOfBy in one atomic snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isProperSubmapOfBy :  Ord k => (v -> v -> Bool)
-                   -> Map1 s region k v -> Map1 s region k v -> F1 s (Maybe Bool)
+isProperSubmapOfBy :  Ord k
+                   => (v -> v -> Bool)
+                   -> Map1 s region k v
+                   -> Map1 s region k v
+                   -> F1 s (Maybe Bool)
 isProperSubmapOfBy =
-  \f => queryMaps (Data.Map.isProperSubmapOfBy f)
+  \f => queryMapsChecked (Data.Map.isProperSubmapOfBy f)
 
 --------------------------------------------------------------------------------
 --          Filter
 --------------------------------------------------------------------------------
 
-||| Atomically filter via filter, False means invalid handle.
+||| Atomically filter bindings.
+||| False means an invalid handle or failed filtering.
 export
 filter :  Eq (Map k v) => (v -> Bool) -> Map1 s region k v -> F1 s Bool
 filter =
   \p => modifyMap (Data.Map.filter p)
 
-||| Atomically filter via filterWithKey, False means invalid handle.
+||| Atomically filter bindings.
+||| False means an invalid handle or failed filtering.
 export
 filterWithKey :  Eq (Map k v) => (k -> v -> Bool) -> Map1 s region k v -> F1 s Bool
 filterWithKey =
@@ -598,36 +709,51 @@ mapWithKey store f source t =
                result # t := fromMap store mapped t
              in Just result # t
 
-||| Transform values into a new map in the destination store.
-||| Returns Nothing for an invalid source handle.
+||| Transform values into a new map in the destination store,
+||| removing bindings for which the supplied function returns Nothing.
+||| Returns Nothing for an invalid source handle or failed
+||| map construction.
 ||| Source snapshot and destination allocation are separate operations.
+||| On failure, no destination identifier is allocated.
 export
-mapMaybe : MapStore1 s dstRegion k b
-    -> (a -> Maybe b)
-    -> Map1 s srcRegion k a
-    -> F1 s (Maybe (Map1 s dstRegion k b))
+mapMaybe :  MapStore1 s dstRegion k b
+         -> (a -> Maybe b)
+         -> Map1 s srcRegion k a
+         -> F1 s (Maybe (Map1 s dstRegion k b))
 mapMaybe store f source t =
   let original # t := queryMap id source t
     in case original of
-         Nothing => Nothing # t
+         Nothing =>
+           Nothing # t
          Just m =>
-           let mapped = Data.Map.mapMaybe f m
-               result # t := fromMap store mapped t
-             in Just result # t
+           case Data.Map.mapMaybe f m of
+             Nothing =>
+               Nothing # t
+             Just mapped =>
+               let result # t := fromMap store mapped t
+                 in Just result # t
 
-||| Transform values into a new map in the destination store.
-||| Returns Nothing for an invalid source handle.
+||| Transform values into a new map in the destination store,
+||| removing bindings for which the supplied function returns Nothing.
+||| The supplied function also receives the key.
+||| Returns Nothing for an invalid source handle or failed
+||| map construction.
 ||| Source snapshot and destination allocation are separate operations.
+||| On failure, no destination identifier is allocated.
 export
-mapMaybeWithKey : MapStore1 s dstRegion k b
-    -> (k -> a -> Maybe b)
-    -> Map1 s srcRegion k a
-    -> F1 s (Maybe (Map1 s dstRegion k b))
+mapMaybeWithKey :  MapStore1 s dstRegion k b
+                -> (k -> a -> Maybe b)
+                -> Map1 s srcRegion k a
+                -> F1 s (Maybe (Map1 s dstRegion k b))
 mapMaybeWithKey store f source t =
   let original # t := queryMap id source t
     in case original of
-         Nothing => Nothing # t
+         Nothing =>
+           Nothing # t
          Just m =>
-           let mapped = Data.Map.mapMaybeWithKey f m
-               result # t := fromMap store mapped t
-             in Just result # t
+           case Data.Map.mapMaybeWithKey f m of
+             Nothing =>
+               Nothing # t
+             Just mapped =>
+               let result # t := fromMap store mapped t
+                 in Just result # t
