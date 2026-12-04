@@ -367,9 +367,6 @@ and set transfer operate within a single CAS callback on the shared store.
 
 Both handles must originate from the same store. `withStore` and `withStoreIO`
 introduce a scoped region parameter that binary operations require to match.
-Matching region types alone have not been established as a proof of runtime
-store identity for the current rank-2 implementation. CAS callbacks must remain
-pure because contention may cause retries.
 
 ### Linear map example
 
