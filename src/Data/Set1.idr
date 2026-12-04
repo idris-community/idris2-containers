@@ -53,13 +53,22 @@ singleton :  a -> SetStore1 s region a -> F1 s (Set1 s region a)
 singleton x store t =
   fromSet store (Data.Set.Internal.singleton x) t
 
-||| Allocate a set from a list, removing duplicates. O(m log m + log n)
+||| Allocate a set from a list, removing duplicates.
+||| Returns Nothing if set construction fails.
+||| On failure, no identifier is allocated and the store
+||| remains unchanged. O(m log m + log n)
 export
 fromList :  Ord a
          => List a
          -> SetStore1 s region a
-         -> F1 s (Set1 s region a)
-fromList xs store t = fromSet store (Data.Set.fromList xs) t
+         -> F1 s (Maybe (Set1 s region a))
+fromList xs store t =
+  case Data.Set.fromList xs of
+    Nothing =>
+      Nothing # t
+    Just set =>
+      let result # t := fromSet store set t
+        in Just result # t
 
 --------------------------------------------------------------------------------
 --          Conversion
@@ -74,7 +83,8 @@ freeze = querySet id
 --          Insertion
 --------------------------------------------------------------------------------
 
-||| Atomically insert an element, False means invalid handle.
+||| Atomically insert an element,
+||| False means invalid handle or failed insertion.
 export
 insert :  Ord a => a -> Set1 s region a -> F1 s Bool
 insert =
@@ -84,19 +94,22 @@ insert =
 --          Deletion
 --------------------------------------------------------------------------------
 
-||| Atomically delete an element, False means invalid handle.
+||| Atomically delete an element,
+||| False means invalid handle or failed deletion.
 export
 delete :  Ord a => a -> Set1 s region a -> F1 s Bool
 delete =
   \x => modifySet (Data.Set.delete x)
 
 ||| Atomically remove the minimum, empty sets remain unchanged.
+||| False means an invalid handle or failed removal.
 export
 deleteMin :  Set1 s region a -> F1 s Bool
 deleteMin =
   modifySet Data.Set.deleteMin
 
 ||| Atomically remove the maximum, empty sets remain unchanged.
+||| False means an invalid handle or failed removal.
 export
 deleteMax :  Set1 s region a -> F1 s Bool
 deleteMax =
@@ -177,21 +190,33 @@ atList Z (x :: xs) = Just x
 atList (S k) (_ :: xs) = atList k xs
 atList _ [] = Nothing
 
-||| Retrieve the indexed element safely, outer Nothing means invalid handle.
+||| Retrieve the indexed element safely.
+||| Outer Nothing means an invalid handle.
+||| Inner Nothing means the index is out of range.
+||| O(log n) tree lookup
 export
-elemAt :  Nat -> Set1 s region a -> F1 s (Maybe (Maybe a))
+elemAt :  Nat
+       -> Set1 s region a
+       -> F1 s (Maybe (Maybe a))
 elemAt =
-  \i => querySet (atList i . Data.Set.toAscList)
+  \i => querySet (Data.Set.elemAt i)
 
 ||| Delete the indexed element if it exists, in a single CAS.
-||| Returns Nothing for invalid handles and Just False for bad indices.
+||| Returns Nothing for invalid handles or failed deletion.
+||| Returns Just False if the index is out of range.
+||| Returns Just True if the element was deleted.
 export
-deleteAt : Nat -> Set1 s region a -> F1 s (Maybe Bool)
+deleteAt :  Nat
+         -> Set1 s region a
+         -> F1 s (Maybe Bool)
 deleteAt i =
   updateSet (\set =>
-    case atList i (Data.Set.toAscList set) of
-      Nothing => (set, False)
-      Just x  => (Data.Set.deleteAt i set, True))
+    case Data.Set.elemAt i set of
+      Nothing =>
+        Just (set, False)
+      Just _ => do
+        set' <- Data.Set.deleteAt i set
+        Just (set', True))
 
 --------------------------------------------------------------------------------
 --          Min/Max
@@ -226,34 +251,52 @@ findMax =
 --------------------------------------------------------------------------------
 
 ||| Atomically remove and return the smallest element.
-||| Outer Nothing means invalid handle, inner Nothing means empty set.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the set is empty.
+||| On failure, the store remains unchanged.
 export
-minView : Set1 s region a -> F1 s (Maybe (Maybe a))
+minView :  Set1 s region a
+        -> F1 s (Maybe (Maybe a))
 minView =
   updateSet (\set =>
-    case Data.Set.minView set of
-      Nothing        => (set, Nothing)
-      Just (x, set') => (set', Just x))
+    case Data.Set.null set of
+      True =>
+        Just (set, Nothing)
+      False => do
+        (x, set') <- Data.Set.minView set
+        Just (set', Just x))
 
 ||| Atomically remove and return the largest element.
-||| Outer Nothing means invalid handle, inner Nothing means empty set.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the set is empty.
+||| On failure, the store remains unchanged.
 export
-maxView : Set1 s region a -> F1 s (Maybe (Maybe a))
+maxView :  Set1 s region a
+        -> F1 s (Maybe (Maybe a))
 maxView =
   updateSet (\set =>
-    case Data.Set.maxView set of
-      Nothing        => (set, Nothing)
-      Just (x, set') => (set', Just x))
+    case Data.Set.null set of
+      True =>
+        Just (set, Nothing)
+      False => do
+        (x, set') <- Data.Set.maxView set
+        Just (set', Just x))
 
-||| Total deleteFindMin, remove and return an endpoint, if present.
+||| Atomically remove and return the smallest element.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the set is empty.
 export
-deleteFindMin :  Set1 s region a -> F1 s (Maybe (Maybe a))
+deleteFindMin :  Set1 s region a
+              -> F1 s (Maybe (Maybe a))
 deleteFindMin =
   minView
 
-||| Total deleteFindMax, remove and return an endpoint, if present.
+||| Atomically remove and return the largest element.
+||| Outer Nothing means an invalid handle or failed removal.
+||| Inner Nothing means the set is empty.
 export
-deleteFindMax :  Set1 s region a -> F1 s (Maybe (Maybe a))
+deleteFindMax :  Set1 s region a
+              -> F1 s (Maybe (Maybe a))
 deleteFindMax =
   maxView
 
@@ -261,19 +304,22 @@ deleteFindMax =
 --          Combine
 --------------------------------------------------------------------------------
 
-||| Atomically compute union within one store, False means invalid handle.
+||| Atomically compute union within one store.
+||| False means an invalid handle or failed removal.
 export
 union :  Eq (Set a) => Eq a => Ord a => Set1 s region a -> Set1 s region a -> F1 s Bool
 union =
   modifySets Data.Set.union
 
-||| Atomically compute difference within one store, False means invalid handle.
+||| Atomically compute difference within one store.
+||| False means an invalid handle or failed difference.
 export
 difference :  Ord a => Set1 s region a -> Set1 s region a -> F1 s Bool
 difference =
   modifySets Data.Set.difference
 
 ||| Atomically intersect two sets in one store.
+||| False means an invalid handle or failed intersection.
 export
 intersection :  Eq (Set a) => Ord a => Set1 s region a -> Set1 s region a -> F1 s Bool
 intersection =
@@ -283,59 +329,70 @@ intersection =
 --          Set Relations
 --------------------------------------------------------------------------------
 
-||| Compare two sets in one snapshot, Nothing means invalid handle.
+||| Compare two sets in one consistent snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isSubsetOf :  Ord a => Set1 s region a -> Set1 s region a -> F1 s (Maybe Bool)
+isSubsetOf :  Ord a
+           => Set1 s region a
+           -> Set1 s region a
+           -> F1 s (Maybe Bool)
 isSubsetOf =
-  querySets Data.Set.isSubsetOf
+  querySetsChecked Data.Set.isSubsetOf
 
-||| Compare two sets in one snapshot, Nothing means invalid handle.
+||| Determine whether two sets are disjoint in one snapshot.
+||| Returns Nothing for invalid handles or a failed query.
 export
-disjoint :  Ord a => Set1 s region a -> Set1 s region a -> F1 s (Maybe Bool)
+disjoint :  Ord a
+         => Set1 s region a
+         -> Set1 s region a
+         -> F1 s (Maybe Bool)
 disjoint =
-  querySets Data.Set.disjoint
+  querySetsChecked Data.Set.disjoint
 
 ||| Test strict subsethood using a consistent two-set snapshot.
-||| Nothing means an invalid handle.
+||| Returns Nothing for invalid handles or a failed query.
 export
-isProperSubsetOf : Ord a
+isProperSubsetOf :  Ord a
                  => Set1 s region a
                  -> Set1 s region a
                  -> F1 s (Maybe Bool)
 isProperSubsetOf =
-  querySets (\xs, ys =>
-    Data.Set.Internal.size xs < Data.Set.Internal.size ys &&
-      Data.Set.isSubsetOf xs ys)
+  querySetsChecked Data.Set.isProperSubsetOf
 
 --------------------------------------------------------------------------------
 --          Filter
 --------------------------------------------------------------------------------
 
-||| Atomically apply filter, False means invalid handle.
+||| Atomically apply filter.
+||| False means an invalid handle or failed filtering.
 export
 filter :  Eq (Set a) => (a -> Bool) -> Set1 s region a -> F1 s Bool
 filter =
   \p => modifySet (Data.Set.filter p)
 
-||| Atomically apply take, False means invalid handle.
+||| Atomically apply take.
+||| False means an invalid handle or failed modification.
 export
 take :  Nat -> Set1 s region a -> F1 s Bool
 take =
   \n => modifySet (Data.Set.take n)
 
-||| Atomically apply drop, False means invalid handle.
+||| Atomically apply drop.
+||| False means an invalid handle or failed modification.
 export
 drop :  Nat -> Set1 s region a -> F1 s Bool
 drop =
   \n => modifySet (Data.Set.drop n)
 
-||| Atomically apply takeWhileAntitone, False means invalid handle.
+||| Atomically apply takeWhileAntitone.
+||| False means an invalid handle or failed modification.
 export
 takeWhileAntitone :  (a -> Bool) -> Set1 s region a -> F1 s Bool
 takeWhileAntitone =
   \p => modifySet (Data.Set.takeWhileAntitone p)
 
-||| Atomically apply dropWhileAntitone, False means invalid handle.
+||| Atomically apply dropWhileAntitone.
+||| False means an invalid handle or failed modification.
 export
 dropWhileAntitone :  (a -> Bool) -> Set1 s region a -> F1 s Bool
 dropWhileAntitone =
@@ -384,42 +441,50 @@ toList =
 --------------------------------------------------------------------------------
 
 ||| Rebuild mapped elements in a destination store.
-||| Returns Nothing for invalid source handles, source is not mutated.
-||| Reading the source and allocating the result are separate steps.
+||| Returns Nothing for an invalid source handle or failed
+||| set construction.
+||| The source is not mutated.
+||| Reading the source and allocating the result are separate
+||| steps. On failure, no destination identifier is allocated.
 export
 map :  Ord b
-    => SetStore1 s dstRegion b
+    => SetStore1 s region' b
     -> (a -> b)
-    -> Set1 s srcRegion a
-    -> F1 s (Maybe (Set1 s dstRegion b))
+    -> Set1 s region a
+    -> F1 s (Maybe (Set1 s region' b))
 map store f source t =
   let original # t := querySet id source t
     in case original of
-         Nothing => Nothing # t
+         Nothing =>
+           Nothing # t
          Just xs =>
-           let mapped = Data.Set.fromList
-                          (Prelude.map f (Data.Set.toList xs))
-               result # t := fromSet store mapped t
-             in Just result # t
+           fromList
+             (Prelude.map f (Data.Set.toList xs))
+             store
+             t
 
 --------------------------------------------------------------------------------
 --          Transfer
 --------------------------------------------------------------------------------
 
 ||| Atomically transfer an element between distinct sets in one store.
-||| Nothing means invalid handles or identical source/destination IDs.
-||| Just False means the element was absent, Just True means transferred.
+||| Nothing means invalid handles, identical source/destination IDs,
+||| or a failed insertion or deletion.
+||| Just False means the element was absent.
+||| Just True means the element was transferred.
+||| On failure, both sets remain unchanged.
 export
-transfer : Ord a
-        => a
-        -> Set1 s region a
-        -> Set1 s region a
-        -> F1 s (Maybe Bool)
+transfer :  Ord a
+         => a
+         -> Set1 s region a
+         -> Set1 s region a
+         -> F1 s (Maybe Bool)
 transfer x =
   updateSets (\source, destination =>
-    if Data.Set.member x source
-      then ( Data.Set.delete x source
-           , Data.Set.insert x destination
-           , True
-           )
-      else (source, destination, False))
+    case Data.Set.member x source of
+      False =>
+        Just (source, destination, False)
+      True => do
+        source'      <- Data.Set.delete x source
+        destination' <- Data.Set.insert x destination
+        Just (source', destination', True))

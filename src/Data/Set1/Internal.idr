@@ -112,33 +112,52 @@ querySet f (MkSet1 (MkSetStore1 ref) i) t =
       MkSetStoreState _ sets = state
     in (f <$> getAt i sets) # t
 
-||| Atomically modify an existing container, False means invalid handle.
+||| Atomically modify an existing container.
+||| False means an invalid handle or a failed modification.
+||| On failure, the store remains unchanged.
 export
-modifySet : (Set a -> Set a) -> Set1 s region a -> F1 s Bool
+modifySet :  (Set a -> Maybe (Set a))
+          -> Set1 s region a
+          -> F1 s Bool
 modifySet f (MkSet1 (MkSetStore1 ref) i) t =
   casupdate1 ref
     (\state@(MkSetStoreState next sets) =>
       case getAt i sets of
-        Nothing  => (state, False)
+        Nothing =>
+          (state, False)
         Just old =>
-          case replaceAt i (f old) sets of
-            Nothing      => (state, False)
-            Just updated => (MkSetStoreState next updated, True)
+          case f old of
+            Nothing =>
+              (state, False)
+            Just new =>
+              case replaceAt i new sets of
+                Nothing =>
+                  (state, False)
+                Just updated =>
+                  (MkSetStoreState next updated, True)
     ) t
 
 ||| Atomically update a container and return the committed result.
+||| Returns Nothing for an invalid handle or a failed update.
+||| On failure, the store remains unchanged.
 export
-updateSet : (Set a -> (Set a, b))
-          -> Set1 s region a -> F1 s (Maybe b)
+updateSet :  (Set a -> Maybe (Set a, b))
+          -> Set1 s region a
+          -> F1 s (Maybe b)
 updateSet f (MkSet1 (MkSetStore1 ref) i) t =
   casupdate1 ref
     (\state@(MkSetStoreState next sets) =>
       case getAt i sets of
-        Nothing  => (state, Nothing)
+        Nothing =>
+          (state, Nothing)
         Just old =>
-          let (new, result) = f old
-           in case replaceAt i new sets of
-                Nothing      => (state, Nothing)
+          case f old of
+            Nothing =>
+              (state, Nothing)
+            Just (new, result) =>
+              case replaceAt i new sets of
+                Nothing =>
+                  (state, Nothing)
                 Just updated =>
                   (MkSetStoreState next updated, Just result)
     ) t
@@ -155,29 +174,55 @@ querySets f (MkSet1 (MkSetStore1 ref) i) (MkSet1 _ j) t =
          (Just first, Just second) => Just (f first second) # t
          _                         => Nothing # t
 
+||| Apply a fallible query to two containers from one snapshot.
+||| Both handles must belong to the same store.
+||| Returns Nothing for invalid handles or a failed query.
+export
+querySetsChecked :  (Set a -> Set a -> Maybe b)
+                 -> Set1 s region a
+                 -> Set1 s region a
+                 -> F1 s (Maybe b)
+querySetsChecked f first second t =
+  let result # t := querySets f first second t
+    in (result >>= id) # t
+
 ||| Atomically modify the first of two containers in one CAS.
 ||| Both handles must belong to the same store.
+||| False means an invalid handle or a failed modification.
+||| On failure, the store remains unchanged.
 export
-modifySets : (Set a -> Set a -> Set a)
-            -> Set1 s region a -> Set1 s region a -> F1 s Bool
+modifySets :  (Set a -> Set a -> Maybe (Set a))
+           -> Set1 s region a
+           -> Set1 s region a
+           -> F1 s Bool
 modifySets f (MkSet1 (MkSetStore1 ref) i) (MkSet1 _ j) t =
   casupdate1 ref
     (\state@(MkSetStoreState next sets) =>
       case (getAt i sets, getAt j sets) of
         (Just first, Just second) =>
-          case replaceAt i (f first second) sets of
-            Nothing      => (state, False)
-            Just updated => (MkSetStoreState next updated, True)
-        _ => (state, False)
+          case f first second of
+            Nothing =>
+              (state, False)
+            Just new =>
+              case replaceAt i new sets of
+                Nothing =>
+                  (state, False)
+                Just updated =>
+                  (MkSetStoreState next updated, True)
+        _ =>
+          (state, False)
     ) t
 
 ||| Atomically update two distinct containers and return a result.
-||| Identical handles and invalid identifiers return Nothing.
+||| Identical handles, invalid identifiers and failed updates
+||| return Nothing.
 ||| Both handles must belong to the same store.
+||| On failure, both containers remain unchanged.
 export
-updateSets :
-     (Set a -> Set a -> (Set a, Set a, b))
-  -> Set1 s region a -> Set1 s region a -> F1 s (Maybe b)
+updateSets :  (Set a -> Set a -> Maybe (Set a, Set a, b))
+           -> Set1 s region a
+           -> Set1 s region a
+           -> F1 s (Maybe b)
 updateSets f (MkSet1 (MkSetStore1 ref) i) (MkSet1 _ j) t =
   casupdate1 ref
     (\state@(MkSetStoreState next sets) =>
@@ -185,13 +230,19 @@ updateSets f (MkSet1 (MkSetStore1 ref) i) (MkSet1 _ j) t =
         then (state, Nothing)
         else case (getAt i sets, getAt j sets) of
           (Just first, Just second) =>
-            let (first', second', result) = f first second
-             in case replaceAt i first' sets of
-                  Nothing      => (state, Nothing)
+            case f first second of
+              Nothing =>
+                (state, Nothing)
+              Just (first', second', result) =>
+                case replaceAt i first' sets of
+                  Nothing =>
+                    (state, Nothing)
                   Just updated =>
                     case replaceAt j second' updated of
-                      Nothing         => (state, Nothing)
+                      Nothing =>
+                        (state, Nothing)
                       Just resultMaps =>
                         (MkSetStoreState next resultMaps, Just result)
-          _ => (state, Nothing)
+          _ =>
+            (state, Nothing)
     ) t

@@ -1,18 +1,13 @@
 # Assorted concrete container types
 
-A collection of concrete, reusable data structures for Idris2, ranging from
-persistent queues and balanced maps to priority search queues, bounded caches,
-and length-indexed sequences. The library combines ordinary functional
-interfaces with proof-oriented containers and selected mutable, linear APIs.
-
-The goal is to provide practical containers while preserving the distinctions
-between ordering, capacity, indexing, and mutation in their public types.
+Reusable Idris2 containers for persistent, dependently typed, and mutable
+programming. The library provides queues, finger-tree sequences, ordered maps
+and sets, priority search queues, bounded caches, and specialized vectors.
 
 ## Installation
 
-The package is named `containers`. It is available through the
-[pack-db](https://github.com/stefan-hoeck/idris2-pack-db) package collection
-and can also be built from source.
+Install the `containers` package through
+[pack-db](https://github.com/stefan-hoeck/idris2-pack-db):
 
 ```sh
 pack install containers
@@ -20,52 +15,62 @@ pack install containers
 
 ## Features
 
-- Immutable FIFO queues with amortized constant-time enqueue and dequeue.
-- Bounded queues with an explicit limit and oldest-element replacement.
-- Linear, `Ref1`-backed bounded queues with capacity-aware insertion results.
-- Finger-tree sequences supporting operations at both ends and indexed access.
-- Sized sequences that track their lengths at the type level.
-- Ordered maps and sets with logarithmic tree-based operations.
-- Linear maps and sets with CAS-based shared-store updates and snapshots.
-- Priority search queues keyed by hashes, natural numbers, or ordered keys.
-- LRU caches built on priority search queues, with eviction-aware insertion.
-- Linear, `Ref1`-backed LRU caches using CAS-based updates.
-- Finite-capacity vectors and length-indexed, snoc-oriented vectors.
+- Persistent FIFO queues and bounded queues with oldest-element replacement.
+- Linear bounded queues with capacity-aware CAS updates.
+- Finger-tree sequences with efficient access at both ends and indexed access.
+- Sized sequences with compile-time length and index guarantees.
+- Ordered maps and sets with balanced search trees.
+- Explicit failure propagation through `Maybe` instead of `idris_crash`.
+- Set mapping that preserves ordering and uniqueness.
+- Extensional equality and ordering for `Set` and `OrdPSQ`.
+- Linear maps and sets with atomic shared-store operations and snapshots.
+- Hash-based, natural-keyed, and ordered-key priority search queues.
+- Immutable and linear LRU caches with explicit eviction results.
+- Finite-capacity vectors and length-indexed snoc vectors.
 
 ## Design considerations
 
 ### Persistent vs. mutable interfaces
 
-Most containers return new immutable values, as keeping old versions is valid.
-`BoundedQueue1`, `LRUCache1`, `Map1`, and `Set1` instead use a linear state-token
-API around mutable references. `Map1` and `Set1` group related containers in a
-shared store to make multi-container operations atomic. Use the associated
-`ref1` abstraction as intended.
+Persistent containers produce new values without invalidating older versions.
+The `*1` interfaces use the linear state token supplied by `idris2-ref1`.
+Mutable maps and sets share a store so that operations involving two handles
+can commit their changes together using a single CAS update.
+
+### Explicit failure handling
+
+Operations that previously depended on partial internal functions now expose
+failure in their result types. Construction, balancing, splitting, and indexed
+modifications can return `Nothing` rather than aborting execution.
+
+A successful no-op is distinct from a failure. For example, deleting a missing
+key from a persistent map returns `Just` the unchanged map. Queries that already
+return `Maybe` may use that same result to report absence or internal failure.
+Where the API supplies nested `Maybe` values, the outer layer reports operation
+success and the inner layer represents an optional binding or result.
+
+Linear operations preserve the state token on both success and failure. Checked
+CAS updates leave the previous state unchanged when their computation fails.
+Ordinary map and set mutations report success through `Bool`, operations that
+also need to distinguish a missing element can return `Maybe Bool`.
 
 ### Runtime and type-level bounds
 
-A runtime maximum in an unsized bounded queue differs from a proof-carrying
-capacity bound in `FVect`. Similarly, `Seq.Sized` tracks exact length but a
-`Seq.Unsized` returns `Maybe` for out-of-bounds index access. These types
-express different guarantees, and they are not interchangeable.
+`FVect` encodes capacity and length, whereas an unsized bounded queue has a
+runtime limit. `Seq.Sized` encodes exact length and checks index bounds through
+proofs or `Fin`. Its checked operations still return `Maybe` when internal
+finger-tree operations can fail. Bounds evidence is not a proof of every
+internal representation invariant.
 
 ### Costs and tradeoffs
 
-A persistent value is often convenient for reasoning, rollback, and sharing,
-but intermediate versions can increase allocation pressure. A mutable cache or
-queue can reduce copying of top-level state, but its correctness depends on
-proper linear token use and on handling full or missing cases explicitly.
-In `Map1` and `Set1`, updates to distinct containers sharing a store contend
-on the same CAS reference. Operations across stores are not transactional.
-
-Algorithmic bounds describe the individual implementations, they are not
-benchmark results. Measure the workload that matters for your application.
+Persistent versions can share structure but may increase allocation. Linear
+interfaces permit mutation of shared reference state, operations on different
+handles in the same store may contend on that reference. Cross-store operations
+are not transactions. Algorithmic complexity is not a measured performance
+result, profile representative inputs, including the cost of checked operations.
 
 ## Model
-
-The library is organized into several related container families rather than
-one universal abstraction. Each family exposes operations and invariants suited
-to its use case.
 
 ```mermaid
 flowchart TD
@@ -76,6 +81,7 @@ flowchart TD
     B --> B1["Queue / BoundedQueue"]
     B --> B2["BoundedQueue1 + Ref1"]
     C --> C1["Seq.Unsized / Seq.Sized"]
+    C --> C3["Seq1.Unsized"]
     C --> C2["FVect / SnocVect"]
     D --> D1["Map / Set"]
     D --> D3["Map1 / Set1 + shared Ref1 store"]
@@ -86,52 +92,48 @@ flowchart TD
     D2 --> E2
 ```
 
-The immutable structures return updated values, retaining the original values
-for callers that still hold them. The `*1` variants use the linear state-token
-interface from `idris2-ref1` to perform safe, mutable operations.
-
 ## Container families
 
-| Family          | Public module(s)                     | Primary purpose                      |
-| --------------- | ------------------------------------ | ------------------------------------ |
-| FIFO queue      | `Data.Queue`                         | Persistent first-in, first-out queue |
-| Bounded queue   | `Data.BoundedQueue.Unsized`          | Queue with fixed capacity            |
-| Linear queue    | `Data.BoundedQueue1.Unsized`         | Ref-backed bounded queue             |
-| Sequences       | `Data.Seq.Unsized`, `Data.Seq.Sized` | Two-ended sequences                  |
-| Maps and sets   | `Data.Map`, `Data.Set`               | Ordered key-value collections        |
-| Linear map      | `Data.Map1`                          | Atomic shared-store maps             |
-| Linear set      | `Data.Set1`                          | Atomic shared-store sets             |
-| Priority queues | `Data.HashPSQ`, `Data.NatPSQ`        | Keyed priority search                |
-| Ordered PSQ     | `Data.OrdPSQ`                        | Ordered-key priority search          |
-| LRU cache       | `Data.LRUCache`                      | Immutable bounded cache              |
-| Linear cache    | `Data.LRUCache1`                     | Ref-backed bounded cache             |
-| Finite vector   | `Data.FVect`                         | Length and maximum capacity          |
-| Capacity view   | `Data.FVect.Capacity`                | Full/not-full evidence               |
-| Snoc vector     | `Data.SnocVect`                      | Length-indexed right extension       |
+| Family | Public module |
+| --- | --- |
+| FIFO queue | `Data.Queue` |
+| Bounded queue | `Data.BoundedQueue.Unsized` |
+| Linear queue | `Data.BoundedQueue1.Unsized` |
+| Unsized sequence | `Data.Seq.Unsized` |
+| Sized sequence | `Data.Seq.Sized` |
+| Linear sequence | `Data.Seq1.Unsized` |
+| Ordered map | `Data.Map` |
+| Ordered set | `Data.Set` |
+| Linear map | `Data.Map1` |
+| Linear set | `Data.Set1` |
+| Hash-based PSQ | `Data.HashPSQ` |
+| Natural-keyed PSQ | `Data.NatPSQ` |
+| Ordered-key PSQ | `Data.OrdPSQ` |
+| LRU cache | `Data.LRUCache` |
+| Linear LRU cache | `Data.LRUCache1` |
+| Finite vector | `Data.FVect` |
+| Capacity evidence | `Data.FVect.Capacity` |
+| Snoc vector | `Data.SnocVect` |
 
-`*.Internal` modules provide representations or supporting algorithms for
-these public modules. They are listed in the package but are not the preferred
-entry points for most application code.
+The `*.Internal` modules contain implementation details and supporting
+algorithms. Prefer the corresponding public modules for application code.
 
 ## Immutable FIFO queue
 
-`Data.Queue` implements a persistent FIFO queue using a front list and a back
-snoc-list. New items are appended to the back, as dequeue normally reads from the
-front. When the front is empty, the back is transferred to the front.
+`Data.Queue` uses a front list and a rear snoc-list. Enqueue extends the rear,
+dequeue removes from the front, replenishing it from the rear when necessary.
 
 ```mermaid
 flowchart LR
-    A["enqueue x"] --> B["Front / Back"]
-    B --> C{"Front nonempty?"}
-    C -->|Yes| D["Remove front head"]
-    C -->|No| E["Transfer back to front"]
+    A["Enqueue"] --> B["Front / Back"]
+    B --> C{"Front empty?"}
+    C -->|No| D["Remove head"]
+    C -->|Yes| E["Transfer rear"]
     E --> D
-    D --> F["Element + new queue"]
+    D --> F["Item and remainder"]
 ```
 
-Although a transfer can cost O(n), each element crosses between the two sides
-at most once before removal. Enqueue and dequeue therefore have amortized
-O(1) costs.
+Moving items between the lists gives amortized O(1) enqueue and dequeue.
 
 ### Example
 
@@ -146,117 +148,112 @@ queueExample =
    in Data.Queue.dequeue q2
 ```
 
-`dequeue` returns `Nothing` for an empty queue and otherwise returns the oldest
-element together with the remainder. `peekOldest` also returns a queue, as reuse
-that returned the queue to preserves the amortized complexity guarantee.
+Retain the queue returned by `peekOldest` to benefit from any rearrangement
+performed during that operation.
 
 ### API overview
 
-| Operation    | Type / result                   | Complexity     |
-| ------------ | ------------------------------- | -------------- |
-| `empty`      | `Queue a`                       | O(1)           |
-| `fromList`   | `List a -> Queue a`             | O(1)           |
-| `enqueue`    | `Queue a -> a -> Queue a`       | O(1)           |
-| `dequeue`    | `Queue a -> Maybe (a, Queue a)` | Amortized O(1) |
-| `prepend`    | `a -> Queue a -> Queue a`       | O(1)           |
-| `peekOldest` | `Queue a -> Maybe (a, Queue a)` | Amortized O(1) |
-| `length`     | `Queue a -> Nat`                | O(n)           |
+| Operation | Result | Complexity |
+| --- | --- | --- |
+| `empty` | `Queue a` | O(1) |
+| `fromList` | `Queue a` | O(1) |
+| `enqueue` | `Queue a` | O(1) |
+| `prepend` | `Queue a` | O(1) |
+| `dequeue` | `Maybe (a, Queue a)` | Amortized O(1) |
+| `peekOldest` | `Maybe (a, Queue a)` | Amortized O(1) |
+| `length` | `Nat` | O(n) |
 
 ## Bounded queues
 
-The two bounded queue implementations have different full-capacity semantics.
-This difference matters when choosing a queue for buffering or concurrent work.
+The immutable bounded queue replaces the oldest element when full. Its linear
+counterpart instead refuses admission and reports `False` for a full queue.
 
-| Operation at capacity | Immutable                  | Linear (`*1`)       |
-| --------------------- | -------------------------- | ------------------- |
-| `enqueue`             | Replaces oldest item       | Returns `False`     |
-| `prepend`             | Replaces oldest item       | Returns `False`     |
-| `dequeue`             | Returns item and new queue | Returns `Maybe a`   |
+| Operation | Immutable | Linear (`*1`) |
+| --- | --- | --- |
+| `enqueue` at capacity | Replaces oldest | Returns `False` |
+| `prepend` at capacity | Replaces oldest | Returns `False` |
+| `dequeue` | Item and remainder in `Maybe` | `F1 s (Maybe a)` |
 
-`Data.BoundedQueue.Unsized` retains at most the configured number of elements.
-When full, its `enqueue` removes the oldest item before appending the new one.
-This makes it useful for rolling buffers and fixed-size histories.
-
-By contrast, `Data.BoundedQueue1.Unsized.enqueue` returns `F1 s Bool`, where
-`False` indicates that the item was not accepted because the queue was full.
-This makes it suitable for admission-controlled work queues. The linear version
-stores queue state in a `Ref1` and updates it through `casupdate1`.
+`Data.BoundedQueue1.Unsized` updates a `Ref1` through `casupdate1`.
 
 ```mermaid
 flowchart TD
-    A["Enqueue into bounded queue"] --> B{"Full?"}
-    B -->|No| C["Append item"]
-    B -->|Yes, immutable| D["Drop oldest"]
+    A["Enqueue"] --> B{"At capacity?"}
+    B -->|No| C["Append"]
+    B -->|Yes, immutable| D["Discard oldest"]
     D --> C
-    B -->|Yes, linear| E["Keep state unchanged"]
-    E --> F["Return False"]
+    B -->|Yes, linear| E["Retain state, return False"]
 ```
 
-The configured limit is a runtime `Nat`. The `Unsized` modules do not carry
-the limit in their type. A limit of zero deserves special care, since no item
-can be retained.
+Capacity is a runtime natural number. In particular, a zero-capacity queue
+cannot retain an element.
 
 ## Finger-tree sequences
 
-`Data.Seq.Unsized` and `Data.Seq.Sized` are general-purpose two-ended
-sequences backed by finger trees. They provide efficient construction at both
-ends and logarithmic indexed operations near the middle of a sequence.
+`Data.Seq.Unsized` and `Data.Seq.Sized` support efficient end operations,
+concatenation, indexed access, and splitting using finger trees.
 
 ```mermaid
 flowchart TD
-    A["Seq"] --> B["Finger tree"]
-    B --> C["Left digit"]
-    B --> D["Middle tree"]
-    B --> E["Right digit"]
-    C --> F["cons / viewl"]
-    E --> G["snoc / viewr"]
-    D --> H["index / split / update"]
+    A["Finger tree"] --> B["Left digit"]
+    A --> C["Middle tree"]
+    A --> D["Right digit"]
+    B --> E["cons / viewl"]
+    D --> F["snoc / viewr"]
+    C --> G["index / split / update"]
 ```
 
 ### Unsized vs. sized sequences
 
-| Property     | `Seq.Unsized`           | `Seq.Sized`                 |
-| ------------ | ----------------------- | --------------------------- |
-| Main type    | `Seq a`                 | `Seq n a`                   |
-| Empty value  | `Seq a`                 | `Seq 0 a`                   |
-| Add one item | Returns `Seq a`         | Returns `Seq (S n) a`       |
-| Left view    | `Maybe (a, Seq a)`      | `(a, Seq n a)` for nonempty |
-| Indexing     | `Nat -> ... -> Maybe a` | Proof-checked or `Fin n`    |
-| Split        | Runtime position        | Index reflected in types    |
+| Property | `Seq.Unsized` | `Seq.Sized` |
+| --- | --- | --- |
+| Type | `Seq a` | `Seq n a` |
+| Empty | `Seq a` | `Seq 0 a` |
+| Add element | `Seq a` | `Seq (S n) a` |
+| Left view | `Maybe (a, Seq a)` | `Maybe (a, Seq n a)` |
+| Index result | `Maybe a` | `Maybe a` |
+| Index bounds | Runtime | Proof or `Fin n` |
+| Split | `Maybe` pair | `Maybe` pair with indexed lengths |
+| Adjustment/update | `Maybe (Seq a)` | `Maybe (Seq n a)` |
+| Vector conversion | — | `Maybe (Vect n a)` |
 
-For example, the unsized interface exposes:
+The sized view in the table takes a sequence of length `S n`. Its returned
+remainder has length `n` on success. The sized `index` and `index'` operations
+retain their static bounds checks.
 
 ```idris
 import Data.Seq.Unsized
 
 sequenceExample : Maybe Int
-sequenceExample =
+sequenceExample = do
   let xs = Data.Seq.Unsized.fromList [10, 20, 30]
-   in Data.Seq.Unsized.index 1 xs
+  ys <- Data.Seq.Unsized.update 1 40 xs
+  Data.Seq.Unsized.index 1 ys
 ```
 
-The sized version encodes the length as `Seq n a`. Its `index` operation
-accepts evidence that the index is in range, while `index'` accepts `Fin n`.
-This moves an indexing precondition into type checking rather than returning
-`Nothing` at runtime.
+The example returns `Just 40`. Unsized indexing outside the sequence returns
+`Nothing`, an out-of-range immutable adjustment is a successful no-op.
+Unsized splitting beyond the length yields the original sequence and an empty
+remainder on success. `take` and `drop` propagate splitting failures.
 
 ### Key operations
 
-| Operation         | Unsized complexity  | Sized behavior              |
-| ----------------- | ------------------- | --------------------------- |
-| `cons`, `snoc`    | O(1)                | Updates length index        |
-| `viewl`, `viewr`  | O(1)                | Requires nonempty input     |
-| `(++)`            | O(log(min(m, n)))   | Result length `m + n`       |
-| `index`, `update` | O(log(min(i, n-i))) | Index checked by type       |
-| `splitAt`         | O(log(min(i, n-i))) | Split lengths tracked       |
-| `length`          | O(1)                | Length available from index |
+| Operation | Complexity | Sized behavior |
+| --- | --- | --- |
+| `cons`, `snoc` | Amortized O(1) | Length increases |
+| `viewl`, `viewr` | Amortized O(1) | Nonempty input, checked result |
+| `(++)` | O(log(min(m, n))) | Length `m + n` |
+| `index`, `update` | O(log(min(i, n-i))) | Bounds checked by type |
+| `splitAt` | O(log(min(i, n-i))) | Split lengths tracked |
+| `length` | O(1) | Length index available |
 
-The stated bounds follow the respective module documentation. The code and
-runtime costs of proof elaboration, conversions, and other helpers can differ.
+`Data.Seq1.Unsized` provides a mutable sequence interface. Indexed reads return
+`F1 s (Maybe a)`, `adjust` and `update` return `F1 s Bool`, leaving the original
+state unchanged on failure or an invalid index.
 
 ## Finite-capacity and snoc vectors
 
-`Data.FVect` encodes both maximum capacity and current length:
+`Data.FVect` tracks the current length within a fixed capacity:
 
 ```idris
 FVect : (capacity : Nat)
@@ -265,14 +262,11 @@ FVect : (capacity : Nat)
      -> Type
 ```
 
-Unlike a conventional `Vect n a`, an `FVect` can be filtered or shortened while
-retaining its original capacity bound. `Data.FVect.Capacity` exposes the
-`Full` and `NotFull` cases, together with evidence needed for capacity-aware
+Filtering or shortening can change the length without changing capacity.
+`Data.FVect.Capacity` supplies `Full` and `NotFull` evidence for capacity-aware
 operations.
 
-`Data.SnocVect` is a backwards-oriented, length-indexed vector. Instead of
-constructing from the left with `(::)`, it grows from the right with `(:<)`.
-This representation is convenient for algorithms that naturally append values.
+`Data.SnocVect` grows at the right end with `(:<)` rather than at the left.
 
 ```idris
 import Data.SnocVect
@@ -283,78 +277,110 @@ suffix = [<] :< 1 :< 2 :< 3
 
 ## Ordered maps and sets
 
-`Data.Map` and `Data.Set` expose persistent ordered collections with tree
-representations. The modules include insertion, deletion, membership tests,
-folds, and other operations for manipulating finite collections.
+`Data.Map` and `Data.Set` provide persistent balanced search trees. Ordinary
+key-based operations use logarithmic tree paths, traversal and reconstruction
+have separate costs. Qualify imports when using the Idris2 base containers
+alongside these modules.
 
-The implementations maintain balanced search trees, so normal key-based
-operations are logarithmic in collection size. Because their APIs use names
-also found in Prelude or other libraries, qualify operations at call sites
-when imports introduce ambiguity.
+### Checked operations (ordered maps and sets)
 
-These modules are distinct from the Idris2 `base` map and set modules. Imports
-should be checked carefully when combining the libraries.
+| Operation | Map result | Set result |
+| --- | --- | --- |
+| `empty`, `singleton` | `Map k v` | `Set a` |
+| `fromList` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `insert`, `delete` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `union`, `difference` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `intersection` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `findIndex` | `Maybe Nat` | `Maybe Nat` |
+| `elemAt` | `Maybe (k, v)` | `Maybe a` |
+| `findMin`, `findMax` | `Maybe (k, v)` | `Maybe a` |
+| `deleteAt` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `deleteMin`, `deleteMax` | `Maybe (Map k v)` | `Maybe (Set a)` |
+| `minView`, `maxView` | Checked view | `Maybe (a, Set a)` |
+
+Additional operations such as filtering, splitting, and subset/submap queries
+propagate failure when they depend on checked tree operations. Read-only
+operations such as membership and traversal retain their ordinary result types.
+
+```idris
+import Data.Map as M
+
+mapExample : Maybe (Map Nat String)
+mapExample = do
+  m <- M.fromList [(1, "one"), (2, "two")]
+  m <- M.insert 3 "three" m
+  M.delete 1 m
+```
+
+### Set mapping and comparison
+
+`Data.Set.map` accepts arbitrary transformations with an `Ord` constraint on
+the destination element type. It rebuilds the tree and returns a checked set,
+restoring ordering, uniqueness, and cached cardinality.
+
+```idris
+import Data.Set as S
+
+setMappingExample : Maybe (Set Integer)
+setMappingExample = do
+  s <- S.fromList [1, 2, 3]
+  S.map (const 0) s
+```
+
+The result contains just `0`. General mapping requires O(n log n) time in the
+worst case. `mapMonotonic` preserves the original tree in O(n), but requires a
+strictly increasing transformation (an obligation of the caller).
+
+The unrestricted `Functor Set` instance has been removed because it cannot
+express the destination ordering constraint or the checked result. `Map` can
+retain its value-mapping `Functor` instance because keys remain unchanged.
+
+`Set` equality compares cardinality and ascending contents, not tree shape.
+Ordering compares ascending contents lexicographically. Insertion order and
+rebalancing therefore do not affect equality for valid sets with equal contents.
 
 ### Linear maps and sets
 
-`Data.Map1` and `Data.Set1` provide mutable counterparts to the persistent
-ordered collections. Each exposes a shared store holding multiple maps or sets,
-with an individual handle identifying one collection within that store.
-
-`MapStore1 s region k v` holds maps with the same key and value types,
-while `SetStore1 s region a` holds sets with the same element type. The
-`region` parameter associates handles with a store scope. Each opaque
-store holds one `Ref1`-managed state containing a `SortedMap` from `Nat` identifiers to
-persistent values and a monotonic `nextId` counter. Store and handle
-constructors are hidden, so callers cannot forge identifiers or directly
-modify the underlying state. Allocation atomically inserts a collection and
-increments `nextId`, without reusing identifiers if entries are removed.
+`Data.Map1` and `Data.Set1` use opaque handles allocated in a shared store:
+`MapStore1 s region k v` or `SetStore1 s region a`. Each store maintains a
+`Ref1` containing a `SortedMap` of persistent values keyed by natural-number
+identifiers and a monotonically increasing allocation counter.
 
 ```mermaid
 flowchart TD
     A["MapStore1 / SetStore1"] --> B["Shared Ref1"]
-    B --> K["Store state"]
-    K --> L["nextid : Nat"]
-    K --> C["SortedMap Nat collection"]
-    C --> D["Handle 0"]
-    C --> E["Handle 1"]
-    C --> F["Handle 2"]
-    D --> G["Map / Set"]
-    E --> H["Map / Set"]
-    F --> I["Map / Set"]
+    B --> C["Store state"]
+    C --> D["nextid : Nat"]
+    C --> E["SortedMap Nat collection"]
+    E --> F["Handle 0"]
+    E --> G["Handle 1"]
+    F --> H["Map / Set"]
+    G --> I["Map / Set"]
     J["casmod1 / casupdate1"] --> B
 ```
 
-Single-container mutations such as `insert` and `delete` return `F1 s Bool`,
-where `True` indicates that the operation successfully completed,
-and `False` indicates an invalid container handle. Queries such as `member`,
-`lookup`, and `freeze` return their results in `F1 s`. A frozen snapshot is an
-immutable `Map` or `Set` that is unaffected by later changes to its source.
+Construction from a list returns `Maybe` inside `F1 s`. A failed construction
+is not allocated. Checked mutations report failure and retain the previous
+state. Snapshots returned by `freeze` are persistent and unaffected by later
+updates. Binary mutations such as union, difference, intersection, map swapping,
+and set transfer operate within a single CAS callback on the shared store.
 
-Operations involving two handles, such as `union`, `difference`, and
-`intersection`, read both collections inside one shared-store CAS callback.
-`Map1.swap` exchanges two maps atomically, `Set1.transfer` moves an element
-between two sets in the same store. Queries across two collections likewise
-read one store snapshot, so they do not observe partially committed changes.
-
-**Both handles must belong to the same store.** Binary operations require
-matching `region` parameters, and `withStore` or `withStoreIO` scopes store
-creation. This restricts accidental cross-scope use, but the current rank-2
-callback implementation has not been established as genuinely generative:
-matching region types alone do not prove runtime store identity. A CAS callback
-may run more than once under contention and must remain pure.
+Both handles must originate from the same store. `withStore` and `withStoreIO`
+introduce a scoped region parameter that binary operations require to match.
 
 ### Linear map example
 
 ```idris
 import Data.Map1
 
-mapExample : F1 s (Maybe (Maybe String))
-mapExample t =
+linearMapExample : F1 s (Maybe (Maybe String))
+linearMapExample t =
   Data.Map1.withStore (\store => \t =>
     let m # t := Data.Map1.singleton 1 "one" store t
-        _ # t := Data.Map1.insert 2 "two" m t
-     in Data.Map1.lookup 2 m t) t
+        ok # t := Data.Map1.insert 2 "two" m t
+     in case ok of
+          True  => Data.Map1.lookup 2 m t
+          False => Nothing # t) t
 ```
 
 ### Linear set example
@@ -362,53 +388,62 @@ mapExample t =
 ```idris
 import Data.Set1
 
-setExample : F1 s (Maybe (List Nat))
-setExample t =
+linearSetExample : F1 s (Maybe (List Nat))
+linearSetExample t =
   Data.Set1.withStore (\store => \t =>
     let a # t := Data.Set1.fromList [1, 2, 3] store t
-        b # t := Data.Set1.fromList [3, 4] store t
-        _ # t := Data.Set1.union a b t
-     in Data.Set1.toList a t) t
+     in case a of
+          Nothing => Nothing # t
+          Just x =>
+            let b # t := Data.Set1.fromList [3, 4] store t
+             in case b of
+                  Nothing => Nothing # t
+                  Just y =>
+                    let ok # t := Data.Set1.union x y t
+                     in case ok of
+                          True  => Data.Set1.toList x t
+                          False => Nothing # t) t
 ```
 
-The map example returns `Just (Just "two")`, and the set example returns
-`Just [1, 2, 3, 4]`. The set union is a single atomic update because both
-handles were allocated from the same store.
+The successful results are `Just (Just "two")` and `Just [1, 2, 3, 4]`.
+Both examples explicitly propagate failure instead of discarding mutation
+results. The union is committed atomically within the shared store.
 
 ### Linear API overview
 
-| Operation     | Result                                         | Notes               |
-| ------------- | ---------------------------------------------- | ------------------- |
-| `withStore`   | `(forall region . Store -> F1 s b) -> F1 s b`  | Scoped store        |
-| `withStoreIO` | `(forall region . Store -> IO b) -> IO b`      | Concurrent scope    |
-| `empty`       | `F1 s (Map1 s region k v)` or similar          | Allocate in store   |
-| `fromList`    | `F1 s (Map1 s region k v)` or similar          | Allocate entries    |
-| `insert`      | `F1 s Bool`                                    | Atomic modification |
-| `delete`      | `F1 s Bool`                                    | Atomic modification |
-| `lookup`      | `F1 s (Maybe (Maybe v))` (`Map1`)              | Read snapshot       |
-| `member`      | `F1 s (Maybe Bool)` (`Set1`)                   | Read snapshot       |
-| `freeze`      | `F1 s (Maybe (Map k v))` or similar            | Immutable snapshot  |
-| `union`       | `F1 s Bool`                                    | Same-store CAS      |
-| `swap`        | `F1 s Bool` (`Map1`)                           | Atomic swap         |
-| `transfer`    | `F1 s (Maybe Bool)` (`Set1`)                   | Atomic transfer     |
+The following table abbreviates map and set handles as `Handle` and their
+persistent counterparts as `Collection`.
 
-Key-based operations retain the underlying balanced-tree behavior, but also
-incur a lookup and possible replacement in the store's `SortedMap`. Concurrent
-modifications to any collections in the same store may trigger CAS retries.
-Mapping to a different value or element type allocates into a destination
-store and does not form a transaction across two separate stores.
+| Operation | Result shape |
+| --- | --- |
+| `withStore` | `(forall region . Store -> F1 s b) -> F1 s b` |
+| `withStoreIO` | `(forall region . Store -> IO b) -> IO b` |
+| `empty`, `singleton` | `F1 s Handle` |
+| `fromList`, `map` | `F1 s (Maybe Handle)` |
+| `insert`, `delete` | `F1 s Bool` |
+| `lookup` (`Map1`) | `F1 s (Maybe (Maybe v))` |
+| `member` | `F1 s (Maybe Bool)` |
+| `freeze` | `F1 s (Maybe Collection)` |
+| `union`, `difference`, `intersection` | `F1 s Bool` |
+| `swap` (`Map1`) | `F1 s Bool` |
+| `transfer` (`Set1`) | `F1 s (Maybe Bool)` |
+| `updateAt` (`Map1`), `deleteAt` (`Set1`) | `F1 s (Maybe Bool)` |
 
-## Priority search queues
+For checked indexed modifications and transfers, `Just False` represents a
+successful operation that did not modify the collection, while `Nothing`
+represents failure. Mapping allocates a destination handle and does not create
+a transaction spanning separate stores.
 
-Priority search queues (PSQs) associate keys with both a priority and a value.
-They support lookup by key while making minimum-priority entries accessible
-for scheduling, eviction, and other ordered-processing tasks.
+## Priority search queues (PSQs)
 
-| Module         | Key discipline        | Typical use                    |
-| -------------- | --------------------- | ------------------------------ |
-| `Data.HashPSQ` | Hashable ordered keys | Cache and lookup workloads     |
-| `Data.NatPSQ`  | Natural-number keys   | Integer-keyed priorities       |
-| `Data.OrdPSQ`  | Ordered keys          | General ordered-key priorities |
+Priority search queues associate a key with a priority and a value. They support
+key-based lookup and minimum-priority selection for scheduling and eviction.
+
+| Module | Key discipline |
+| --- | --- |
+| `Data.HashPSQ` | Hashable ordered keys |
+| `Data.NatPSQ` | Natural-number keys |
+| `Data.OrdPSQ` | Ordered keys |
 
 ```mermaid
 flowchart LR
@@ -419,70 +454,136 @@ flowchart LR
     D --> F["Scheduling or eviction"]
 ```
 
-The priority and key ordering may be used together for deterministic tie
-handling. Check the chosen PSQ module's constraints and operation contracts
-rather than assuming the three variants have interchangeable representations.
+### Checked operations (PSQs)
+
+`OrdPSQ` and `HashPSQ` propagate failures from balancing, bucket reconstruction,
+and checked modifications. The following result shapes abbreviate the queue
+as `PSQ`, `NatPSQ` retains its own operation contracts.
+
+| Operation | Result shape |
+| --- | --- |
+| `empty`, `singleton` | `PSQ` |
+| `fromList`, `insert`, `delete` | `Maybe PSQ` |
+| `lookup` | `Maybe (p, v)` |
+| `findMin` | `Maybe (k, p, v)` |
+| `insertView` | `Maybe (Maybe (p, v), PSQ)` |
+| `deleteView` | `Maybe (p, v, PSQ)` |
+| `minView` | `Maybe (k, p, v, PSQ)` |
+| `deleteMin` | `Maybe PSQ` |
+| `alter`, `alterMin` | `Maybe (b, PSQ)` |
+
+```idris
+import Data.OrdPSQ as Q
+
+psqExample : Maybe (Nat, Nat, String)
+psqExample = do
+  q <- Q.fromList [(1, 2, "later"), (2, 1, "first")]
+  Q.findMin q
+```
+
+The result is `Just (2, 1, "first")`. Equal priorities are resolved using the
+queue's key-ordering rules.
+
+### Equality and ordering
+
+`OrdPSQ` compares canonical key-ordered bindings rather than tournament-tree
+shape. Its equality requires `Ord k`, `Eq p`, and `Eq v`, ordering requires
+`Ord` for all three types. Canonicalization sorts bindings, taking O(n log n)
+time in the worst case, with a cached-size shortcut for equality.
+
+The stronger key constraint also applies to equality of `HashPSQ` and
+`LRUCache`. This does not imply that every container's equality has been changed
+to extensional comparison, in particular, the outer hash queue and cache
+retain their existing representation-level comparison semantics.
 
 ## Least-recently-used caches
 
-`Data.LRUCache` builds a capacity-limited cache around `Data.HashPSQ`. Each
-insertion or successful lookup updates a logical recency counter, which is
-stored as the entry priority. Once insertion grows the cache beyond its
-capacity, the minimum-priority (least recently used) entry is removed.
+`Data.LRUCache` stores entries in a hash-based priority search queue. Recency
+is represented by a logical clock. A successful access refreshes the entry's
+priority, insertion beyond capacity evicts the least recently used binding.
 
 ```mermaid
 flowchart TD
-    A["Insert or successful lookup"] --> B["Advance logical clock"]
-    B --> C["Update entry priority"]
-    C --> D{"Capacity exceeded?"}
+    A["Insertion or lookup hit"] --> B["Advance clock"]
+    B --> C["Refresh priority"]
+    C --> D{"Over capacity?"}
     D -->|No| E["Retain entries"]
-    D -->|Yes| F["Delete minimum priority"]
-    F --> G["Evict least recently used"]
+    D -->|Yes| F["Evict minimum priority"]
 ```
 
 ### Immutable cache API
 
-| Operation    | Result                         | Notes                 |
-| ------------ | ------------------------------ | --------------------- |
-| `empty`      | `Nat -> LRUCache k v`          | Creates cache         |
-| `insert`     | `LRUCache k v`                 | Inserts and trims     |
-| `insertView` | `(Maybe (k, v), LRUCache k v)` | Exposes eviction      |
-| `lookup`     | `Maybe (v, LRUCache k v)`      | Returns updated cache |
+| Operation | Result |
+| --- | --- |
+| `empty` | `Nat -> LRUCache k v` |
+| `insert` | `Maybe (LRUCache k v)` |
+| `insertView` | `Maybe (Maybe (k, v), LRUCache k v)` |
+| `lookup` | `Maybe (Maybe v, LRUCache k v)` |
 
-`Data.LRUCache.lookup` is not only a read, as a hit returns a replacement cache
-with refreshed recency metadata. Callers should retain that returned value.
-The immutable `empty` implementation requires positive capacity, as passing zero
-raises an error.
+The outer `Maybe` signals operation success, the inner `Maybe` reports an
+optional eviction or lookup hit. Keep the cache returned by successful lookups
+so subsequent operations observe updated recency. Zero capacity is supported,
+a successful insertion into a zero-capacity cache retains no entries.
 
 ### Linear cache API
 
-`Data.LRUCache1` wraps cache state in `Ref1` and uses CAS updates for insertion,
-eviction, and lookup. The core operations return values inside `F1 s`:
+`Data.LRUCache1` wraps its state in a `Ref1` and commits updates through CAS.
+For brevity, `Cache` below denotes `LRUCache1 s k v`.
 
-| Operation    | Result shape                           |
-| ------------ | -------------------------------------- |
-| `empty`      | `F1 s (LRUCache1 s k v)`               |
-| `insert`     | `F1 s (LRUCache1 s k v)`               |
-| `insertView` | `F1 s (Maybe (k, v), LRUCache1 s k v)` |
-| `lookup`     | `F1 s (Maybe (v, LRUCache1 s k v))`    |
+| Operation | Result shape |
+| --- | --- |
+| `empty` | `F1 s Cache` |
+| `insert` | `F1 s (Maybe Cache)` |
+| `insertView` | `F1 s (Maybe (Maybe (k, v), Cache))` |
+| `lookup` | `F1 s (Maybe (Maybe v, Cache))` |
 
-Unlike the immutable API, these calls thread linear state through `F1 s`.
+Failed checked updates preserve the previous cache state. A lookup miss is not
+itself an internal operation failure.
+
+## Testing and profiling
+
+The Hedgehog suite covers ordinary container behavior and regression cases for
+empty inputs, missing keys, invalid indices, checked construction, tree
+balancing, set mapping, comparison semantics, and mutable/immutable parity.
+The linear tests also exercise transfers, store and allocation isolation, and
+snapshot preservation. The repository includes concurrent container tests.
+
+Build the test executable:
+
+```sh
+cd test
+pack build
+```
+
+Build the profiling executable:
+
+```sh
+cd ../profile
+pack build
+```
+
+The profiling functions propagate `Maybe` rather than substituting empty
+containers after failures. Map lookups and set membership benchmarks retain
+the results of their queries. The corresponding `SortedMap` lookup benchmark
+uses the same keys (`0` through `9`). Validate successful results when comparing
+performance: a prematurely failed workload is not a valid timing comparison.
 
 ## Choosing a container
 
-| Requirement                        | Suggested type      |
-| ---------------------------------- | ------------------- |
-| Simple persistent FIFO             | `Queue a`           |
-| Rolling fixed-size history         | `BoundedQueue a`    |
-| Admission-controlled queue         | `BoundedQueue1 s a` |
-| Efficient operations at either end | `Seq a`             |
-| Length-checked indexing            | `Seq n a`           |
-| Runtime size bounded in types      | `FVect c l a`       |
-| Build a vector from the right      | `SnocVect n a`      |
-| Ordered association lookup         | `Map k v`           |
-| Ordered membership                 | `Set a`             |
-| Shared mutable ordered lookup      | `Map1 s region k v` |
-| Shared mutable ordered membership  | `Set1 s region a`   |
-| Keyed minimum-priority work        | A PSQ variant       |
-| Immutable LRU eviction             | `LRUCache k v`      |
-| CAS-backed mutable LRU             | `LRUCache1 s k v`   |
+| Requirement | Suggested type |
+| --- | --- |
+| Persistent FIFO | `Queue a` |
+| Rolling bounded history | `BoundedQueue a` |
+| Admission-controlled queue | `BoundedQueue1 s a` |
+| Two-ended persistent sequence | `Seq a` |
+| Statically bounded sequence indexing | `Seq n a` |
+| Mutable sequence | `Seq1 s a` |
+| Capacity encoded in the type | `FVect c l a` |
+| Right-growing vector | `SnocVect n a` |
+| Ordered key-value bindings | `Map k v` |
+| Ordered unique elements | `Set a` |
+| Shared mutable map | `Map1 s region k v` |
+| Shared mutable set | `Set1 s region a` |
+| Keyed minimum-priority selection | A PSQ variant |
+| Persistent recency-based eviction | `LRUCache k v` |
+| CAS-backed recency-based eviction | `LRUCache1 s k v` |
