@@ -52,112 +52,115 @@ foldr f z (Bin _ x l r) =
 
 ||| Insert an element in a set.
 ||| If the set already contains an element equal to the given value,
-||| it is replaced with the new value. O(log n)
+||| it is replaced with the new value.
+||| Returns Nothing if balancing fails.
 export
 insert :  Ord a
        => a
        -> Set a
-       -> Set a
+       -> Maybe (Set a)
 insert x0 s =
   go x0 x0 s
   where
     go :  a
        -> a
        -> Set a
-       -> Set a
-    go orig _ Tip              =
-      singleton orig
+       -> Maybe (Set a)
+    go orig _ Tip =
+      Just (singleton orig)
     go orig x t@(Bin sz y l r) =
       case compare x y of
-        LT =>
-          let l' = go orig x l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceL y l' r
-        GT =>
-          let r' = go orig x r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceR y l r'
+        LT => do
+          l' <- go orig x l
+          case l' == l of
+            True  =>
+              Just t
+            False =>
+              balanceL y l' r
+        GT => do
+          r' <- go orig x r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceR y l r'
         EQ =>
           case orig == y of
             True  =>
-              t
+              Just t
             False =>
-              Bin sz orig l r
+              Just (Bin sz orig l r)
 
 private
 insertR :  Ord a
         => a
         -> Set a
-        -> Set a
+        -> Maybe (Set a)
 insertR x0 s =
   go x0 x0 s
   where
     go :  a
        -> a
        -> Set a
-       -> Set a
-    go orig _ Tip             =
-      singleton orig
+       -> Maybe (Set a)
+    go orig _ Tip =
+      Just (singleton orig)
     go orig x t@(Bin _ y l r) =
       case compare x y of
-        LT =>
-          let l' = go orig x l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceL y l' r
-        GT =>
-          let r' = go orig x r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceR y l r'
+        LT => do
+          l' <- go orig x l
+          case l' == l of
+            True  =>
+              Just t
+            False =>
+              balanceL y l' r
+        GT => do
+          r' <- go orig x r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceR y l r'
         EQ =>
-          t
+          Just t
 
 --------------------------------------------------------------------------------
 --          Deletion
 --------------------------------------------------------------------------------
 
-||| Delete an element from a set. When the element is not
-||| a member of the set, the original set is returned. O(log n)
+||| Delete an element from a set.
+||| When the element is not a member of the set,
+||| the original set is returned.
+||| Returns Nothing if balancing fails.
 export
 delete :  Ord a
        => a
        -> Set a
-       -> Set a
+       -> Maybe (Set a)
 delete =
   go
   where
     go :  a
        -> Set a
-       -> Set a
-    go _ Tip             =
-      Tip
+       -> Maybe (Set a)
+    go _ Tip =
+      Just Tip
     go x t@(Bin _ y l r) =
       case compare x y of
-        LT =>
-          let l' = go x l
-            in case l' == l of
-                 True  =>
-                   t
-                 False =>
-                   balanceR y l' r
-        GT =>
-          let r' = go x r
-            in case r' == r of
-                 True  =>
-                   t
-                 False =>
-                   balanceL y l r'
+        LT => do
+          l' <- go x l
+          case l' == l of
+            True  =>
+              Just t
+            False =>
+              balanceR y l' r
+        GT => do
+          r' <- go x r
+          case r' == r of
+            True  =>
+              Just t
+            False =>
+              balanceL y l r'
         EQ =>
           glue l r
 
@@ -340,27 +343,28 @@ null Tip =
 null _   =
   False
 
-||| Performs a split but also returns whether
-||| the pivot element was found in the original set. O(log n)
+||| Perform a split, also returning whether the pivot
+||| element was found in the original set.
+||| Returns Nothing if balancing fails. O(log n)
 export
 splitMember :  Ord a
             => a
             -> Set a
-            -> (Set a, Bool, Set a)
-splitMember _ Tip           =
-  (Tip, False, Tip)
+            -> Maybe (Set a, Bool, Set a)
+splitMember _ Tip =
+  Just (Tip, False, Tip)
 splitMember x (Bin _ y l r) =
   case compare x y of
-    LT =>
-      let (lt, found, gt) = splitMember x l
-          gt'             = link y gt r
-        in (lt, found, gt')
-    GT =>
-      let (lt, found, gt) = splitMember x r
-          lt'             = link y l lt
-        in (lt', found, gt)
+    LT => do
+      (lt, found, gt) <- splitMember x l
+      gt' <- link y gt r
+      Just (lt, found, gt')
+    GT => do
+      (lt, found, gt) <- splitMember x r
+      lt' <- link y l lt
+      Just (lt', found, gt)
     EQ =>
-      (l, True, r)
+      Just (l, True, r)
 
 ||| Decompose a set into pieces based on the structure of the underlying tree.
 ||| This function is useful for consuming a set in parallel. O(1)
@@ -374,103 +378,133 @@ splitRoot orig =
     Bin _ v l r =>
       [l, singleton v, r]
 
-||| The expression (split x set) is a pair (set1,set2) where
-||| set1 comprises the elements of set less than x and
-||| set2 comprises the elements of set greater than x. O(log n)
+||| Split a set into elements smaller than and greater than
+||| the supplied element, excluding the element itself.
+||| Returns Nothing if balancing fails. O(log n)
 export
 split :  Ord a
       => a
       -> Set a
-      -> (Set a, Set a)
-split _ Tip           =
-  (Tip, Tip)
+      -> Maybe (Set a, Set a)
+split _ Tip =
+  Just (Tip, Tip)
 split x (Bin _ y l r) =
   case compare x y of
-    LT =>
-      let (lt, gt) = split x l
-        in (lt, link y gt r)
-    GT =>
-      let (lt, gt) = split x r
-        in (link y l lt, gt)
+    LT => do
+      (lt, gt) <- split x l
+      gt' <- link y gt r
+      Just (lt, gt')
+    GT => do
+      (lt, gt) <- split x r
+      lt' <- link y l lt
+      Just (lt', gt)
     EQ =>
-      (l, r)
+      Just (l, r)
 
 private
 isSubsetOfX :  Ord a
             => Set a
             -> Set a
-            -> Bool
-isSubsetOfX Tip           _   =
-  True
-isSubsetOfX _             Tip =
-  False
-isSubsetOfX (Bin 1 x _ _) t   =
-  member x t
-isSubsetOfX (Bin _ x l r) t   =
-  let (lt, found, gt) = splitMember x t
-    in found             &&
-       size l <= size lt &&
-       size r <= size gt &&
-       isSubsetOfX l lt  &&
-       isSubsetOfX r gt
+            -> Maybe Bool
+isSubsetOfX Tip _ =
+  Just True
+isSubsetOfX _ Tip =
+  Just False
+isSubsetOfX (Bin 1 x _ _) t =
+  Just (member x t)
+isSubsetOfX (Bin _ x l r) t = do
+  (lt, found, gt) <- splitMember x t
+  case found && size l <= size lt && size r <= size gt of
+    False =>
+      Just False
+    True => do
+      leftSubset <- isSubsetOfX l lt
+      case leftSubset of
+        False =>
+          Just False
+        True =>
+          isSubsetOfX r gt
 
 ||| Indicates whether s1 is a subset of s2.
+||| Returns Nothing if an internal balancing operation fails.
 export
 isSubsetOf :  Ord a
            => Set a
            -> Set a
-           -> Bool
+           -> Maybe Bool
 isSubsetOf t1 t2 =
-  size t1 <= size t2 && isSubsetOfX t1 t2
+  case size t1 <= size t2 of
+    True  =>
+      isSubsetOfX t1 t2
+    False =>
+      Just False
 
 ||| Indicates whether s1 is a proper subset of s2.
+||| Returns Nothing if an internal balancing operation fails.
 export
 isProperSubsetOf :  Ord a
                  => Set a
                  -> Set a
-                 -> Bool
+                 -> Maybe Bool
 isProperSubsetOf s1 s2 =
-  size s1 < size s2 && isSubsetOfX s1 s2
+  case size s1 < size s2 of
+    True  =>
+      isSubsetOfX s1 s2
+    False =>
+      Just False
 
-||| Check whether two sets are disjoint (i.e. their intersection is empty).
+||| Check whether two sets have no elements in common.
+||| Returns Nothing if an internal balancing operation fails.
 export
 disjoint :  Ord a
          => Set a
          -> Set a
-         -> Bool
-disjoint Tip           _   =
-  True
-disjoint _             Tip =
-  True
-disjoint (Bin 1 x _ _) t   =
-  notMember x t
-disjoint (Bin _ x l r) t   =
-  let (lt, found, gt) = splitMember x t
-    in not found     &&
-       disjoint l lt &&
-       disjoint r gt
+         -> Maybe Bool
+disjoint Tip _ =
+  Just True
+disjoint _ Tip =
+  Just True
+disjoint (Bin 1 x _ _) t =
+  Just (notMember x t)
+disjoint (Bin _ x l r) t = do
+  (lt, found, gt) <- splitMember x t
+  case found of
+    True =>
+      Just False
+    False => do
+      leftDisjoint <- disjoint l lt
+      case leftDisjoint of
+        False =>
+          Just False
+        True =>
+          disjoint r gt
 
 --------------------------------------------------------------------------------
 --          Merge
 --------------------------------------------------------------------------------
 
-||| Merges two trees.
+||| Merge two ordered trees.
+||| All elements in the first tree must be smaller than
+||| all elements in the second tree.
+||| Returns Nothing if balancing fails.
 private
 merge :  Set a
       -> Set a
-      -> Set a
-merge Tip                   r                     =
-  r
-merge l                     Tip                   =
-  l
+      -> Maybe (Set a)
+merge Tip r =
+  Just r
+merge l Tip =
+  Just l
 merge l@(Bin sizeL x lx rx) r@(Bin sizeR y ly ry) =
   case delta * sizeL < sizeR of
-    True  =>
-      balanceL y (merge l ly) ry
+    True => do
+      t <- merge l ly
+      balanceL y t ry
     False =>
-      case delta*sizeR < sizeL of
-        True  =>
-          balanceR x lx (merge rx r)
+      case delta * sizeR < sizeL of
+        True => do
+          t <- merge rx r
+          balanceR x lx t
         False =>
           glue l r
 
@@ -478,107 +512,121 @@ merge l@(Bin sizeL x lx rx) r@(Bin sizeR y ly ry) =
 --          Filter
 --------------------------------------------------------------------------------
 
-||| Filter all elements that satisfy the predicate. O(n)
+||| Filter all elements that satisfy the predicate.
+||| Returns Nothing if balancing fails.
 export
 filter :  Eq (Set a)
        => (a -> Bool)
        -> Set a
-       -> Set a
-filter _ Tip             =
-  Tip
-filter p t@(Bin _ x l r) =
+       -> Maybe (Set a)
+filter _ Tip =
+  Just Tip
+filter p t@(Bin _ x l r) = do
+  l' <- filter p l
+  r' <- filter p r
   case p x of
-    True  =>
-      case l == (filter p l) && r == (filter p r) of
+    True =>
+      case l == l' && r == r' of
         True  =>
-          t
+          Just t
         False =>
-          link x (filter p l) (filter p r)
+          link x l' r'
     False =>
-      merge (filter p l) (filter p r)
+      merge l' r'
 
-||| Partition the set into two sets, one with all elements
-||| that satisfy the predicate and one with all elements
-||| that don't satisfy the predicate.
-||| See also split.
+||| Partition a set into elements that satisfy the predicate
+||| and elements that do not.
+||| Returns Nothing if balancing either set fails.
 partition :  Eq (Set a)
           => (a -> Bool)
           -> Set a
-          -> (Set a, Set a)
-partition _ Tip             =
-  (Tip, Tip)
-partition p t@(Bin _ x l r) =
-  case (partition p l, partition p r) of
-    ((l1, l2), (r1, r2)) =>
-      case p x of
-        True  =>
-          case l1 == l && r1 == r of
-            True  =>
-              (t, merge l2 r2)
-            False =>
-              (link x l1 r1, merge l2 r2)
-        False =>
-          case l2 == l && r2 == r of
-            True  =>
-              (merge l1 r1, t)
-            False =>
-              (merge l1 r1, link x l2 r2)
+          -> Maybe (Set a, Set a)
+partition _ Tip =
+  Just (Tip, Tip)
+partition p t@(Bin _ x l r) = do
+  (l1, l2) <- partition p l
+  (r1, r2) <- partition p r
+  case p x of
+    True => do
+      t2 <- merge l2 r2
+      case l1 == l && r1 == r of
+        True =>
+          Just (t, t2)
+        False => do
+          t1 <- link x l1 r1
+          Just (t1, t2)
+    False => do
+      t1 <- merge l1 r1
+      case l2 == l && r2 == r of
+        True =>
+          Just (t1, t)
+        False => do
+          t2 <- link x l2 r2
+          Just (t1, t2)
 
-||| Take while a predicate on the keys holds.
-||| The user is responsible for ensuring that for all elements j and k in the set,
-||| j < k ==> p j >= p k. See note at spanAntitone. O(log n)
+||| Take elements while an antitone predicate holds.
+||| The caller must ensure that for all elements j and k,
+||| j < k implies p j >= p k.
+||| Returns Nothing if balancing fails. O(log n)
 export
 takeWhileAntitone :  (a -> Bool)
                   -> Set a
-                  -> Set a
-takeWhileAntitone _ Tip           =
-  Tip
+                  -> Maybe (Set a)
+takeWhileAntitone _ Tip =
+  Just Tip
 takeWhileAntitone p (Bin _ x l r) =
   case p x of
-    True  =>
-      link x l (takeWhileAntitone p r)
+    True => do
+      r' <- takeWhileAntitone p r
+      link x l r'
     False =>
       takeWhileAntitone p l
 
-||| Drop while a predicate on the keys holds.
-||| The user is responsible for ensuring that for all elements j and k in the map,
-||| j < k ==> p j >= p k. See note at spanAntitone. O(log n)
+||| Drop elements while an antitone predicate holds.
+||| The caller must ensure that for all elements j and k,
+||| j < k implies p j >= p k.
+||| Returns Nothing if balancing fails. O(log n)
 export
 dropWhileAntitone :  (a -> Bool)
                   -> Set a
-                  -> Set a
-dropWhileAntitone _ Tip           =
-  Tip
+                  -> Maybe (Set a)
+dropWhileAntitone _ Tip =
+  Just Tip
 dropWhileAntitone p (Bin _ x l r) =
   case p x of
-    True  =>
+    True =>
       dropWhileAntitone p r
-    False =>
-      link x (dropWhileAntitone p l) r
+    False => do
+      l' <- dropWhileAntitone p l
+      link x l' r
 
-||| Divide a map at the point where a predicate on the keys stops holding.
-||| The user is responsible for ensuring that for all keys j and k in the map,
-||| j < k ==> p j>= p k. O(log n)
+||| Divide a set at the point where an antitone predicate
+||| stops holding.
+||| The caller must ensure that for all elements j and k,
+||| j < k implies p j >= p k.
+||| Returns Nothing if balancing fails. O(log n)
 export
 spanAntitone :  (a -> Bool)
              -> Set a
-             -> (Set a, Set a)
+             -> Maybe (Set a, Set a)
 spanAntitone p0 s =
   go p0 s
   where
     go :  (a -> Bool)
        -> Set a
-       -> (Set a, Set a)
-    go _ Tip           =
-      (Tip, Tip)
+       -> Maybe (Set a, Set a)
+    go _ Tip =
+      Just (Tip, Tip)
     go p (Bin _ x l r) =
       case p x of
-        True  =>
-          let (u, v) = go p r
-            in (link x l u, v)
-        False =>
-          let (u, v) = go p l
-            in (u, link x v r)
+        True => do
+          (u, v) <- go p r
+          u' <- link x l u
+          Just (u', v)
+        False => do
+          (u, v) <- go p l
+          v' <- link x v r
+          Just (u, v')
 
 --------------------------------------------------------------------------------
 --          Indexed
@@ -610,166 +658,154 @@ lookupIndex =
         EQ =>
           Just $ idx + size l
 
-||| Return the index of an element, which is its zero-based index in
-||| the sorted sequence of elements. The index is a number from 0 up to, but not
-||| including, the size of the set. Calls idris_crash when the element is not
-||| a member of the set. O(log n)
+||| Return the zero-based index of an element in sorted order.
+||| Returns Nothing if the element is not present. O(log n)
 export
 findIndex :  Ord a
           => a
           -> Set a
-          -> Nat
+          -> Maybe Nat
 findIndex =
-  go 0
-  where
-    go :  Nat
-       -> a
-       -> Set a
-       -> Nat
-    go _   _ Tip            =
-      assert_total $ idris_crash "Data.Set.findIndex: element is not in the set"
-    go idx x (Bin _ kx l r) =
-      case compare x kx of
-        LT =>
-          go idx x l
-        GT =>
-          go (idx + size l + 1) x r
-        EQ =>
-          idx + size l
+  lookupIndex
 
-||| Retrieve an element by its index, i.e. by its zero-based
-||| index in the sorted sequence of elements. If the index is out of range (less
-||| than zero, greater or equal to size of the set), idris_crash is called. O(log n)
+||| Retrieve an element by its zero-based index in sorted order.
+||| Returns Nothing if the index is out of range. O(log n)
 export
 elemAt :  Nat
        -> Set a
-       -> a
-elemAt _ Tip           =
-  assert_total $ idris_crash "Data.Set.elemAt: index out of range"
+       -> Maybe a
+elemAt _ Tip =
+  Nothing
 elemAt i (Bin _ x l r) =
   case compare i (size l) of
-     LT =>
-       elemAt i l
-     GT =>
-       elemAt ((i `minus` (size l)) `minus` 1) r
-     EQ =>
-       x
+    LT =>
+      elemAt i l
+    GT =>
+      elemAt ((i `minus` size l) `minus` 1) r
+    EQ =>
+      Just x
 
-||| Delete the element at index, i.e. by its zero-based index in
-||| the sorted sequence of elements. If the index is out of range (less than zero,
-||| greater or equal to size of the set), idris_crash is called. O(log n)
+||| Delete an element at its zero-based index in sorted order.
+||| Returns Nothing if the index is out of range or an
+||| internal balancing operation fails. O(log n)
 export
 deleteAt :  Nat
          -> Set a
-         -> Set a
-deleteAt i t =
-  case t of
-    Tip         =>
-      assert_total $ idris_crash "Data.Set.deleteAt: index out of range"
-    Bin _ x l r =>
-      case compare i (size l) of
-        LT =>
-          balanceR x (deleteAt i l) r
-        GT =>
-          balanceL x l (deleteAt ((i `minus` (size l)) `minus` 1) r)
-        EQ =>
-          glue l r
+         -> Maybe (Set a)
+deleteAt _ Tip =
+  Nothing
+deleteAt i (Bin _ x l r) =
+  case compare i (size l) of
+    LT => do
+      l' <- deleteAt i l
+      balanceR x l' r
+    GT => do
+      r' <- deleteAt ((i `minus` size l) `minus` 1) r
+      balanceL x l r'
+    EQ =>
+      glue l r
 
 ||| Take a given number of elements in order, beginning
-||| with the smallest keys. O(log n)
+||| with the smallest elements.
+||| Returns Nothing if balancing fails. O(log n)
 export
 take :  Nat
      -> Set a
-     -> Set a
+     -> Maybe (Set a)
 take i s =
   case i >= size s of
     True  =>
-      s
+      Just s
     False =>
       go i s
   where
     go :  Nat
        -> Set a
-       -> Set a
-    go _ Tip           =
-      Tip
+       -> Maybe (Set a)
+    go _ Tip =
+      Just Tip
     go i (Bin _ x l r) =
       case i <= 0 of
-        True  =>
-          Tip
+        True =>
+          Just Tip
         False =>
           case compare i (size l) of
             LT =>
               go i l
-            GT =>
-              link x l (go ((i `minus` (size l)) `minus` 1) r)
+            GT => do
+              r' <- go ((i `minus` size l) `minus` 1) r
+              link x l r'
             EQ =>
-              l
+              Just l
 
 ||| Drop a given number of elements in order, beginning
-||| with the smallest ones. O(log n)
+||| with the smallest elements.
+||| Returns Nothing if balancing fails. O(log n)
 export
 drop :  Nat
      -> Set a
-     -> Set a
+     -> Maybe (Set a)
 drop i s =
   case i >= size s of
     True  =>
-      Tip
+      Just Tip
     False =>
       go i s
   where
     go :  Nat
        -> Set a
-       -> Set a
-    go _ Tip             =
-      Tip
+       -> Maybe (Set a)
+    go _ Tip =
+      Just Tip
     go i s@(Bin _ x l r) =
       case i <= 0 of
-        True  =>
-          s
+        True =>
+          Just s
         False =>
           case compare i (size l) of
-            LT =>
-              link x (go i l) r
+            LT => do
+              l' <- go i l
+              link x l' r
             GT =>
-              go ((i `minus` (size l)) `minus` 1) r
+              go ((i `minus` size l) `minus` 1) r
             EQ =>
               insertMin x r
 
-||| Split a set at a particular index. O(log n)
+||| Split a set at a particular index.
+||| Returns Nothing if balancing fails. O(log n)
 export
 splitAt :  Nat
         -> Set a
-        -> (Set a, Set a)
+        -> Maybe (Set a, Set a)
 splitAt i s =
   case i >= size s of
     True  =>
-      (s, Tip)
+      Just (s, Tip)
     False =>
       go i s
   where
     go :  Nat
        -> Set a
-       -> (Set a, Set a)
-    go _ Tip             =
-      (Tip, Tip)
+       -> Maybe (Set a, Set a)
+    go _ Tip =
+      Just (Tip, Tip)
     go i s@(Bin _ x l r) =
       case i <= 0 of
-        True  =>
-          (Tip, s)
+        True =>
+          Just (Tip, s)
         False =>
           case compare i (size l) of
-            LT =>
-              case go i l of
-                (ll, lr) =>
-                  (ll, link x lr r)
-            GT =>
-              case go ((i `minus` (size l)) `minus` 1) r of
-                (rl, rr) =>
-                  (link x l rl, rr)
-            EQ =>
-              (l, insertMin x r)
+            LT => do
+              (ll, lr) <- go i l
+              r' <- link x lr r
+              Just (ll, r')
+            GT => do
+              (rl, rr) <- go ((i `minus` size l) `minus` 1) r
+              l' <- link x l rl
+              Just (l', rr)
+            EQ => do
+              r' <- insertMin x r
+              Just (l, r')
 
 --------------------------------------------------------------------------------
 --          Min/Max
@@ -811,154 +847,155 @@ lookupMax Tip           =
 lookupMax (Bin _ x _ r) =
   Just $ lookupMaxSure x r
 
-||| The minimal element of the set. Calls idris_crash if the set is empty. O(log n)
+||| Retrieve the smallest element of the set.
+||| Returns Nothing if the set is empty. O(log n)
 export
 findMin :  Set a
-        -> a
-findMin t =
-  case lookupMin t of
-    Just r  =>
-      r
-    Nothing =>
-      assert_total $ idris_crash "Data.Set.findMin: empty set has no minimal element"
+        -> Maybe a
+findMin =
+  lookupMin
 
-||| The maximal element of the set. Calls idris_crash if the set is empty. O(log n)
+||| Retrieve the largest element of the set.
+||| Returns Nothing if the set is empty. O(log n)
 export
 findMax :  Set a
-        -> a
-findMax t =
-  case lookupMax t of
-    Just r  =>
-      r
-    Nothing =>
-      assert_total $ idris_crash "Data.Set.findMax: empty set has no maximal element"
+        -> Maybe a
+findMax =
+  lookupMax
 
-||| Delete the minimal element. Returns an empty set if the set is empty. O(log n)
+||| Delete the minimal element.
+||| Returns Just empty if the set is empty.
+||| Returns Nothing if balancing fails. O(log n)
 export
 deleteMin :  Set a
-          -> Set a
-deleteMin Tip              =
-  Tip
-deleteMin (Bin _ _ Tip r)  =
-  r
-deleteMin (Bin _ x l   r)  =
-  balanceR x (deleteMin l) r
+          -> Maybe (Set a)
+deleteMin Tip =
+  Just Tip
+deleteMin (Bin _ _ Tip r) =
+  Just r
+deleteMin (Bin _ x l r) = do
+  l' <- deleteMin l
+  balanceR x l' r
 
-||| Delete the maximal element. Returns an empty set if the set is empty. O(log n)
+||| Delete the maximal element.
+||| Returns Just empty if the set is empty.
+||| Returns Nothing if balancing fails. O(log n)
 export
 deleteMax :  Set a
-          -> Set a
-deleteMax Tip             =
-  Tip
+          -> Maybe (Set a)
+deleteMax Tip =
+  Just Tip
 deleteMax (Bin _ _ l Tip) =
-  l
-deleteMax (Bin _ x l r)   =
-  balanceL x l (deleteMax r)
+  Just l
+deleteMax (Bin _ x l r) = do
+  r' <- deleteMax r
+  balanceL x l r'
 
-||| Retrieves the minimal element of the set, and
-||| the set stripped of that element, or Nothing if passed an empty set. O(log n)
+||| Retrieve the smallest element and the set stripped
+||| of that element.
+||| Returns Nothing if the set is empty or deletion fails.
+||| O(log n)
 export
 minView :  Set a
         -> Maybe (a, Set a)
-minView Tip           =
+minView Tip =
   Nothing
 minView (Bin _ x l r) =
-  Just $ minViewSure x l r
+  minViewSure x l r
 
-||| Delete and find the minimal element. O(log n)
+||| Delete and retrieve the smallest element.
+||| Returns Nothing if the set is empty or deletion fails.
+||| O(log n)
 export
 deleteFindMin :  Set a
-              -> (a, Set a)
-deleteFindMin t =
-  case minView t of
-    Just res =>
-      res
-    Nothing  =>
-      (assert_total $ idris_crash "Data.Set.deleteFindMin: can not return the minimal element of an empty set", Tip)
+              -> Maybe (a, Set a)
+deleteFindMin =
+  minView
 
-||| Retrieves the maximal element of the set, and
-||| the set stripped of that element, or Nothing if passed an empty set. O(log n)
+||| Retrieve the largest element and the set stripped
+||| of that element.
+||| Returns Nothing if the set is empty or deletion fails.
+||| O(log n)
 export
 maxView :  Set a
         -> Maybe (a, Set a)
-maxView Tip           =
+maxView Tip =
   Nothing
 maxView (Bin _ x l r) =
-  Just $ maxViewSure x l r
+  maxViewSure x l r
 
-||| Delete and find the maximal element. O(log n)
+||| Delete and retrieve the largest element.
+||| Returns Nothing if the set is empty or deletion fails.
+||| O(log n)
 export
 deleteFindMax :  Set a
-              -> (a, Set a)
-deleteFindMax t =
-  case maxView t of
-    Just res =>
-      res
-    Nothing  =>
-      (assert_total $ idris_crash "Data.Set.deleteFindMax: can not return the maximal element of an empty set", Tip)
+              -> Maybe (a, Set a)
+deleteFindMax =
+  maxView
 
 --------------------------------------------------------------------------------
 --          Combine
 --------------------------------------------------------------------------------
 
-||| The expression (union t1 t2) takes the left-biased union of t1 and t2.
-||| It prefers t1 when duplicate keys are encountered.
+||| Take the left-biased union of t1 and t2.
+||| Prefers elements from t1 when duplicates are encountered.
+||| Returns Nothing if balancing fails.
 export
 union :  Eq (Set a)
       => Eq a
       => Ord a
       => Set a
       -> Set a
-      -> Set a
-union t1                 Tip           =
-  t1
-union t1                 (Bin 1 x _ _) =
+      -> Maybe (Set a)
+union t1 Tip =
+  Just t1
+union t1 (Bin 1 x _ _) =
   insertR x t1
-union (Bin 1 x _ _)      t2            =
+union (Bin 1 x _ _) t2 =
   insert x t2
-union Tip                t2            =
-  t2
-union t1@(Bin _ x l1 r1) t2            =
-  let (l2,r2) = split x t2
-      l1l2    = union l1 l2
-      r1r2    = union r1 r2
-    in case l1l2 == l1 && r1r2 == r1 of
-         True  =>
-           t1
-         False =>
-           link x l1l2 r1r2
+union Tip t2 =
+  Just t2
+union t1@(Bin _ x l1 r1) t2 = do
+  (l2, r2) <- split x t2
+  l1l2 <- union l1 l2
+  r1r2 <- union r1 r2
+  case l1l2 == l1 && r1r2 == r1 of
+    True  =>
+      Just t1
+    False =>
+      link x l1l2 r1r2
 
 --------------------------------------------------------------------------------
 --          Difference
 --------------------------------------------------------------------------------
 
-||| Difference of two sets.
-||| Return elements of the first set not existing in the second set.
+||| Return elements of the first set not present in the second.
+||| Returns Nothing if balancing fails.
 export
 difference :  Ord a
            => Set a
            -> Set a
-           -> Set a
-difference Tip _               =
-  Tip
-difference t1  Tip             =
-  t1
-difference t1  (Bin _ x l2 r2) =
-  let (l1, r1) = split x t1
-      l1l2     = difference l1 l2
-      r1r2     = difference r1 r2
-    in case size l1l2 + size r1r2 == size t1 of
-         True  =>
-           t1
-         False =>
-           merge l1l2 r1r2
+           -> Maybe (Set a)
+difference Tip _ =
+  Just Tip
+difference t1 Tip =
+  Just t1
+difference t1 (Bin _ x l2 r2) = do
+  (l1, r1) <- split x t1
+  l1l2 <- difference l1 l2
+  r1r2 <- difference r1 r2
+  case size l1l2 + size r1r2 == size t1 of
+    True  =>
+      Just t1
+    False =>
+      merge l1l2 r1r2
 
 ||| Same as difference.
 export
 (\\) :  Ord a
      => Set a
      -> Set a
-     -> Set a
+     -> Maybe (Set a)
 s1 \\ s2 =
   difference s1 s2
 
@@ -966,31 +1003,32 @@ s1 \\ s2 =
 --          Intersection
 --------------------------------------------------------------------------------
 
-||| Intersection of two sets.
-||| Return data in the first set for elements existing in both sets.
+||| Return elements of the first set that are present
+||| in both sets.
+||| Returns Nothing if balancing fails.
 export
 intersection :  Eq (Set a)
              => Ord a
              => Set a
              -> Set a
-             -> Set a
-intersection Tip                _   =
-  Tip
-intersection _                  Tip =
-  Tip
-intersection t1@(Bin _ x l1 r1) t2  =
-  let (l2,x',r2) = splitMember x t2
-      l1l2       = intersection l1 l2
-      r1r2       = intersection r1 r2
-    in case x' of
-         True  =>
-           case l1l2 == l1 && r1r2 == r1 of
-             True  =>
-               t1
-             False =>
-               link x l1l2 r1r2
-         False =>
-           merge l1l2 r1r2
+             -> Maybe (Set a)
+intersection Tip _ =
+  Just Tip
+intersection _ Tip =
+  Just Tip
+intersection t1@(Bin _ x l1 r1) t2 = do
+  (l2, found, r2) <- splitMember x t2
+  l1l2 <- intersection l1 l2
+  r1r2 <- intersection r1 r2
+  case found of
+    True =>
+      case l1l2 == l1 && r1r2 == r1 of
+        True  =>
+          Just t1
+        False =>
+          link x l1l2 r1r2
+    False =>
+      merge l1l2 r1r2
 
 --------------------------------------------------------------------------------
 --          Lists
@@ -1022,17 +1060,19 @@ toList =
   toAscList
 
 ||| Build a set from a list of elements.
-||| If the list contains identical element(s),
-||| the last of each identical elemen is retained.
-||| If the elements of the list are ordered, a linear-time implementation is used. O(n * log(n))
+||| If the list contains identical elements, the last
+||| of each identical element is retained.
+||| If the elements are strictly ascending, a linear-time
+||| implementation is used.
+||| Returns Nothing if balancing fails. O(n * log n)
 export
 fromList :  Ord a
          => List a
-         -> Set a
-fromList []          =
-  Tip
-fromList (x :: [])   =
-  Bin 1 x Tip Tip
+         -> Maybe (Set a)
+fromList [] =
+  Just Tip
+fromList (x :: []) =
+  Just (Bin 1 x Tip Tip)
 fromList (x0 :: xs0) =
   case notOrdered x0 xs0 of
     True  =>
@@ -1043,75 +1083,110 @@ fromList (x0 :: xs0) =
     notOrdered :  a
                -> List a
                -> Bool
-    notOrdered _  []      =
+    notOrdered _ [] =
       False
     notOrdered x (y :: _) =
       x >= y
+
     fromList' :  Set a
               -> List a
-              -> Set a
-    fromList' t0 xs =
-      foldl (\t, x => insert x t) t0 xs
+              -> Maybe (Set a)
+    fromList' t [] =
+      Just t
+    fromList' t (x :: xs) = do
+      t' <- insert x t
+      fromList' t' xs
+
     create :  Nat
            -> List a
-           -> (Set a, List a, List a)
-    create _ []            =
-      (Tip, [], [])
+           -> Maybe (Set a, List a, List a)
+    create _ [] =
+      Just (Tip, [], [])
     create s xs@(x :: xss) =
       case s == 1 of
-        True  =>
+        True =>
           case notOrdered x xss of
             True  =>
-              (Bin 1 x Tip Tip, [], xss)
+              Just (Bin 1 x Tip Tip, [], xss)
             False =>
-              (Bin 1 x Tip Tip, xss, [])
-        False =>
-          let create' = assert_total $ create (integerToNat ((natToInteger s) `shiftR` 1)) xs
-            in case create' of
-                 res@(_, []           , _)  =>
-                   res
-                 (l    , [y]          , zs) =>
-                   (insertMax y l, [], zs)
-                 (l    , ys@(y :: yss), _)  =>
-                   case notOrdered y yss of
-                     True  =>
-                       (l, [], ys)
-                     False =>
-                       let (r, zs, ws) = assert_total $ create (integerToNat ((natToInteger s) `shiftR` 1)) yss
-                         in (link y l r, zs, ws)
+              Just (Bin 1 x Tip Tip, xss, [])
+        False => do
+          res <- assert_total $
+            create (integerToNat (natToInteger s `shiftR` 1)) xs
+          case res of
+            (_, [], _) =>
+              Just res
+            (l, [y], zs) => do
+              l' <- insertMax y l
+              Just (l', [], zs)
+            (l, ys@(y :: yss), _) =>
+              case notOrdered y yss of
+                True =>
+                  Just (l, [], ys)
+                False => do
+                  (r, zs, ws) <- assert_total $
+                    create
+                      (integerToNat (natToInteger s `shiftR` 1))
+                      yss
+                  t <- link y l r
+                  Just (t, zs, ws)
+
     go :  Nat
        -> Set a
        -> List a
-       -> Set a
-    go _ t []            =
-      t
-    go _ t (x :: [])     =
+       -> Maybe (Set a)
+    go _ t [] =
+      Just t
+    go _ t (x :: []) =
       insertMax x t
     go s l xs@(x :: xss) =
       case notOrdered x xss of
-        True  =>
+        True =>
           fromList' l xs
-        False =>
-          let create' = assert_total $ create s xss
-            in case create' of
-                 (r, ys, []) =>
-                   assert_total $ go (integerToNat ((natToInteger s) `shiftL` 1)) (link x l r) ys
-                 (r, _,  ys) =>
-                   fromList' (link x l r) ys
+        False => do
+          res <- assert_total $ create s xss
+          case res of
+            (r, ys, []) => do
+              t <- link x l r
+              assert_total $
+                go
+                  (integerToNat (natToInteger s `shiftL` 1))
+                  t
+                  ys
+            (r, _, ys) => do
+              t <- link x l r
+              fromList' t ys
 
 --------------------------------------------------------------------------------
 --          Map
 --------------------------------------------------------------------------------
 
-||| Map a function over all elements in the set. O(n)
+||| Map a strictly increasing function over all elements in
+||| the set. O(n)
+|||
+||| The caller must ensure that for all elements x and y,
+||| x < y implies f x < f y.
 export
-map :  (a -> b)
-    -> Set a
-    -> Set b
-map _ Tip            =
+mapMonotonic :  (a -> b)
+             -> Set a
+             -> Set b
+mapMonotonic _ Tip =
   Tip
-map f (Bin sz x l r) =
-  Bin sz (f x) (map f l) (map f r)
+mapMonotonic f (Bin sz x l r) =
+  Bin sz (f x)
+    (mapMonotonic f l)
+    (mapMonotonic f r)
+
+||| Map a function over all elements in the set.
+||| The resulting set preserves ordering and uniqueness.
+||| O(n * log(n))
+export
+map :  Ord b
+    => (a -> b)
+    -> Set a
+    -> Maybe (Set b)
+map f s =
+  fromList (Prelude.map f (toList s))
 
 --------------------------------------------------------------------------------
 --          Disjoint Union
@@ -1121,17 +1196,14 @@ map f (Bin sz x l r) =
 export
 disjointUnion :  Set a
               -> Set b
-              -> Set (Either a b)
+              -> Maybe (Set (Either a b))
 disjointUnion as bs =
-  merge (map Left as) (map Right bs)
+  merge (mapMonotonic Left as)
+        (mapMonotonic Right bs)
 
 --------------------------------------------------------------------------------
 --          Interfaces
 --------------------------------------------------------------------------------
-
-export
-Functor Set where
-  map f s = map f s
 
 export
 Show (List a) => Show (Set a) where
