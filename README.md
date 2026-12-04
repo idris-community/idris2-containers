@@ -282,7 +282,7 @@ key-based operations use logarithmic tree paths, traversal and reconstruction
 have separate costs. Qualify imports when using the Idris2 base containers
 alongside these modules.
 
-### Checked operations
+### Checked operations (ordered maps and sets)
 
 | Operation | Map result | Set result |
 | --- | --- | --- |
@@ -434,7 +434,7 @@ successful operation that did not modify the collection, while `Nothing`
 represents failure. Mapping allocates a destination handle and does not create
 a transaction spanning separate stores.
 
-## Priority search queues
+## Priority search queues (PSQs)
 
 Priority search queues associate a key with a priority and a value. They support
 key-based lookup and minimum-priority selection for scheduling and eviction.
@@ -454,7 +454,7 @@ flowchart LR
     D --> F["Scheduling or eviction"]
 ```
 
-### Checked operations
+### Checked operations (PSQs)
 
 `OrdPSQ` and `HashPSQ` propagate failures from balancing, bucket reconstruction,
 and checked modifications. The following result shapes abbreviate the queue
