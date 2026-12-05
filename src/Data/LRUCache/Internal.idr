@@ -29,4 +29,26 @@ data LRUCache : (k : Type) -> (v : Type) -> Type where
              -> (queue : HashPSQ k Priority v) -- The underlying priority queue.
              -> LRUCache k v
 
-%runElab derive "LRUCache" [Eq,Ord,Show]
+%runElab derive "LRUCache" [Show]
+
+public export
+(Ord k, Eq v) => Eq (LRUCache k v) where
+  (MkLRUCache c1 s1 t1 q1) == (MkLRUCache c2 s2 t2 q2) =
+    c1 == c2 &&
+    s1 == s2 &&
+    t1 == t2 &&
+    q1 == q2
+
+public export
+(Ord k, Ord v) => Ord (LRUCache k v) where
+  compare (MkLRUCache c1 s1 t1 q1)
+          (MkLRUCache c2 s2 t2 q2) =
+    case compare c1 c2 of
+      EQ =>
+        case compare s1 s2 of
+          EQ =>
+            case compare t1 t2 of
+              EQ  => compare q1 q2
+              res => res
+          res => res
+      res => res

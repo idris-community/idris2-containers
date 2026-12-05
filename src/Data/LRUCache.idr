@@ -15,19 +15,16 @@ import Data.Zippable
 --          Construction
 --------------------------------------------------------------------------------
 
-||| Create an empty LRUCache of the given size.
+||| Create an empty LRUCache of the given capacity.
+||| A cache with zero capacity immediately evicts inserted elements.
 export
 empty :  Nat
       -> LRUCache k v
 empty capacity =
-  case capacity < 1 of
-    True  =>
-      assert_total $ idris_crash "Data.LRUCache.empty: capacity < 1"
-    False =>
-      MkLRUCache capacity
-                 0
-                 0
-                 empty
+  MkLRUCache capacity
+             0
+             0
+             HashPSQ.empty
 
 --------------------------------------------------------------------------------
 --          Insertion
@@ -49,123 +46,127 @@ compress q =
       compare p p'
 
 ||| Restore LRUCache invariants.
-||| For performance reasons this is not snd . trim'.
+||| Returns Nothing if eviction fails.
+||| For performance reasons this is not snd <$> trim'.
 private
 trim :  Hashable k
      => Ord k
      => LRUCache k v
-     -> LRUCache k v
+     -> Maybe (LRUCache k v)
 trim cache@(MkLRUCache c s t q) =
   case s > c of
-    True  =>
-      MkLRUCache c
-                 (s `minus` 1)
-                 t
-                 (deleteMin q)
+    True => do
+      q' <- HashPSQ.deleteMin q
+      Just (MkLRUCache c
+                       (s `minus` 1)
+                       t
+                       q')
     False =>
-      cache
+      Just cache
 
 ||| Insert an element into the LRUCache.
+||| Returns Nothing if insertion or eviction fails.
 export
 insert :  Hashable k
        => Ord k
        => k
        -> v
        -> LRUCache k v
-       -> LRUCache k v
-insert key val (MkLRUCache c s t q) =
-  let (mboldval, queue) = HashPSQ.insertView key t val q
-    in case isNothing mboldval of
-         True  =>
-           trim $
-             MkLRUCache c
-                        (s `plus` 1)
-                        (t `plus` 1)
-                        queue
-         False =>
-           trim $
-             MkLRUCache c
-                        s
-                        (t `plus` 1)
-                        queue
+       -> Maybe (LRUCache k v)
+insert key val (MkLRUCache c s t q) = do
+  (mboldval, queue) <- HashPSQ.insertView key t val q
+  let s' = case isNothing mboldval of
+             True  => s `plus` 1
+             False => s
+  trim (MkLRUCache c
+                   s'
+                   (t `plus` 1)
+                   queue)
 
 --------------------------------------------------------------------------------
 --          Views
 --------------------------------------------------------------------------------
 
-||| Restore LRUCache invariants returning the evicted element if any.
+||| Restore LRUCache invariants returning the evicted element,
+||| if any.
+||| Returns Nothing if eviction fails.
 private
 trim' :  Hashable k
       => Ord k
       => LRUCache k v
-      -> (Maybe (k, v), LRUCache k v)
+      -> Maybe (Maybe (k, v), LRUCache k v)
 trim' cache@(MkLRUCache c s t q) =
   case s > c of
-    True  =>
-      case HashPSQ.findMin q of
-        Nothing        =>
-          assert_total $ idris_crash "Data.LRUCache.trim': internal error"
-        Just (k, _, v) =>
-          let c' = MkLRUCache c
-                              (s `minus` 1)
-                              t
-                              (HashPSQ.deleteMin q)
-            in (Just (k, v), c')
+    True => do
+      (k, _, v, q') <- HashPSQ.minView q
+      Just ( Just (k, v)
+           , MkLRUCache c
+                        (s `minus` 1)
+                        t
+                        q'
+           )
     False =>
-      (Nothing, cache)
+      Just (Nothing, cache)
 
-||| Insert an element into the LRUCache returning the evicted element if any.
-||| When the logical clock reaches its maximum value and all values are
-||| evicted Nothing is returned.
+||| Insert an element into the LRUCache returning the evicted
+||| element, if any.
+|||
+||| Returns Nothing if insertion or eviction fails.
+||| Returns Just (Nothing, cache) if insertion succeeds without
+||| eviction.
+||| Returns Just (Just (k, v), cache) if insertion succeeds and
+||| an element is evicted.
 export
 insertView :  Hashable k
            => Ord k
            => k
            -> v
            -> LRUCache k v
-           -> (Maybe (k, v), LRUCache k v)
-insertView key val (MkLRUCache c s t q) =
-  let (mboldval, queue) = HashPSQ.insertView key t val q
-    in case isNothing mboldval of
-         True  =>
-           trim' $
-             MkLRUCache c
-                        (s `plus` 1)
-                        (t `plus` 1)
-                        queue
-         False =>
-            trim' $
-              MkLRUCache c
-                         s
-                         (t `plus` 1)
-                         queue
+           -> Maybe (Maybe (k, v), LRUCache k v)
+insertView key val (MkLRUCache c s t q) = do
+  (mboldval, queue) <- HashPSQ.insertView key t val q
+  let s' = case isNothing mboldval of
+             True  => s `plus` 1
+             False => s
+  trim' (MkLRUCache c
+                    s'
+                    (t `plus` 1)
+                    queue)
 
 --------------------------------------------------------------------------------
 --          Query
 --------------------------------------------------------------------------------
 
-||| Lookup an element in an LRUCache and mark it as the least recently accessed.
+||| Lookup an element in the LRUCache and mark it as the most
+||| recently accessed.
+|||
+||| Returns Nothing if an internal operation fails.
+||| Returns Just (Nothing, cache) if the key is not present.
+||| Returns Just (Just v, cache) if the key is present and its
+||| priority is successfully updated.
+|||
+||| On a cache miss, the original cache is returned unchanged.
 export
 lookup :  Hashable k
        => Ord k
        => k
        -> LRUCache k v
-       -> Maybe (v, LRUCache k v)
-lookup k cache@(MkLRUCache c s t q) =
-  case HashPSQ.alter lookupAndBump k q of
-    (Nothing, _) =>
-      Nothing
-    (Just x, q)  =>
-      let c' = trim $
-                 MkLRUCache c
-                            s
-                            (t `plus` 1)
-                            q
-        in Just (x, c')
+       -> Maybe (Maybe v, LRUCache k v)
+lookup k cache@(MkLRUCache c s t q) = do
+  (mbval, queue) <- HashPSQ.alter lookupAndBump k q
+  case mbval of
+    Nothing =>
+      Just (Nothing, cache)
+    Just x => do
+      cache' <- trim (MkLRUCache c
+                                 s
+                                 (t `plus` 1)
+                                 queue)
+      Just (Just x, cache')
   where
     lookupAndBump :  Maybe (a, b)
                   -> (Maybe b, Maybe (Priority, b))
-    lookupAndBump Nothing       =
+    lookupAndBump Nothing =
       (Nothing, Nothing)
     lookupAndBump (Just (_, x)) =
       (Just x, Just (t, x))

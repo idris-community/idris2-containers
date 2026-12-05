@@ -49,105 +49,124 @@ compress q =
     compareByPriority (_, p, _) (_, p', _) =
       compare p p'
 
+||| Calculate the updated cache and optionally return an evicted
+||| binding. Returns Nothing if insertion or eviction fails.
+private
+insertChecked :  Hashable k
+              => Ord k
+              => k
+              -> v
+              -> LRUCache k v
+              -> Maybe (LRUCache k v, Maybe (k, v))
+insertChecked key val (MkLRUCache c s tc q) = do
+  (mboldval, queue) <- HashPSQ.insertView key tc val q
+  let s1  = case isNothing mboldval of
+              True  => s `plus` 1
+              False => s
+      tc1 = tc `plus` 1
+  case s1 > c of
+    True => do
+      (k, _, v, queue') <- HashPSQ.minView queue
+      Just ( MkLRUCache c (s1 `minus` 1) tc1 queue'
+           , Just (k, v)
+           )
+    False =>
+      Just ( MkLRUCache c s1 tc1 queue
+           , Nothing
+           )
+
 ||| Insert an element into the LRUCache1.
+||| Returns Nothing if insertion or eviction fails.
+||| On failure, the original cache remains unchanged.
 export
 insert :  Hashable k
        => Ord k
        => k
        -> v
        -> LRUCache1 s k v
-       -> F1 s (LRUCache1 s k v)
+       -> F1 s (Maybe (LRUCache1 s k v))
 insert key val (MkLRUCache1 cache) t =
   casupdate1 cache
-    (\(MkLRUCache c s tc q) =>
-      let (mboldval, queue) := HashPSQ.insertView key tc val q
-          s1                := case isNothing mboldval of
-                                 True  => s `plus` 1
-                                 False => s
-          cache1            := MkLRUCache c s1 (tc `plus` 1) queue
-        in case s1 > c of
-             True  =>
-               ( MkLRUCache c (s1 `minus` 1) (tc `plus` 1) (deleteMin queue)
-               , MkLRUCache1 cache
-               )
-             False =>
-               ( cache1
-               , MkLRUCache1 cache
-               )
+    (\current =>
+      case insertChecked key val current of
+        Nothing =>
+          (current, Nothing)
+        Just (updated, _) =>
+          (updated, Just (MkLRUCache1 cache))
     ) t
 
 --------------------------------------------------------------------------------
 --          Views
 --------------------------------------------------------------------------------
 
-||| Insert an element into the LRUCache1 returning the evicted element if any.
-||| When the logical clock reaches its maximum value and all values are
-||| evicted Nothing is returned.
+||| Insert an element into the LRUCache1 returning the evicted
+||| element, if any.
+||| Returns Nothing if insertion or eviction fails.
+||| On failure, the original cache remains unchanged.
 export
 insertView :  Hashable k
            => Ord k
            => k
            -> v
            -> LRUCache1 s k v
-           -> F1 s (Maybe (k, v), LRUCache1 s k v)
+           -> F1 s (Maybe (Maybe (k, v), LRUCache1 s k v))
 insertView key val (MkLRUCache1 cache) t =
   casupdate1 cache
-    (\(MkLRUCache c s tc q) =>
-     let (mboldval, queue) := HashPSQ.insertView key tc val q
-         s1                := case isNothing mboldval of
-                                True  => s `plus` 1
-                                False => s
-       in case s1 > c of
-            True =>
-              case HashPSQ.findMin queue of
-                Nothing =>
-                  (assert_total $ idris_crash "Data.LRUCache1.insertView: internal error")
-                Just (k, _, v) =>
-                  ( MkLRUCache c (s1 `minus` 1) (tc `plus` 1) (deleteMin queue)
-                  , (Just (k, v), MkLRUCache1 cache)
-                  )
-            False =>
-              ( MkLRUCache c s1 (tc `plus` 1) queue
-              , (Nothing, MkLRUCache1 cache)
-              )
+    (\current =>
+      case insertChecked key val current of
+        Nothing =>
+          (current, Nothing)
+        Just (updated, evicted) =>
+          (updated, Just (evicted, MkLRUCache1 cache))
     ) t
 
 --------------------------------------------------------------------------------
 --          Query
 --------------------------------------------------------------------------------
 
-||| Lookup an element in an LRUCache1 and mark it as the least recently accessed.
+||| Lookup an element in the LRUCache1 and mark it as the most
+||| recently accessed.
+|||
+||| Returns Nothing if an internal operation fails.
+||| Returns Just (Nothing, cache) if the key is not present.
+||| Returns Just (Just v, cache) if the key is present and its
+||| priority is successfully updated.
 export
 lookup :  Hashable k
        => Ord k
        => k
        -> LRUCache1 s k v
-       -> F1 s (Maybe (v, LRUCache1 s k v))
+       -> F1 s (Maybe (Maybe v, LRUCache1 s k v))
 lookup k (MkLRUCache1 cache) t =
   casupdate1 cache
-    (\(MkLRUCache c s tc q) =>
-      case HashPSQ.alter (\x =>
-                             case x of
-                               Nothing        =>
-                                 (Nothing, Nothing)
-                               Just (_, x')   =>
-                                 (Just x', Just (tc, x'))
-                         ) k q of
-        (Nothing, _)    =>
-          ( MkLRUCache c s tc q
-          , Nothing
-          )
-        (Just x, queue) =>
+    (\current@(MkLRUCache c s tc q) =>
+      case HashPSQ.alter
+             (\x =>
+               case x of
+                 Nothing =>
+                   (Nothing, Nothing)
+                 Just (_, x') =>
+                   (Just x', Just (tc, x'))
+             ) k q of
+        Nothing =>
+          (current, Nothing)
+        Just (Nothing, _) =>
+          (current, Just (Nothing, MkLRUCache1 cache))
+        Just (Just x, queue) =>
           let tc1 = tc `plus` 1
-            in case s > c of
-                 True  =>
-                   ( MkLRUCache c (s `minus` 1) tc1 (deleteMin queue)
-                   , Just (x, MkLRUCache1 cache)
-                   )
-                 False =>
-                   ( MkLRUCache c s tc1 queue
-                   , Just (x, MkLRUCache1 cache)
-                   )
+           in case s > c of
+                True =>
+                  case HashPSQ.deleteMin queue of
+                    Nothing =>
+                      (current, Nothing)
+                    Just queue' =>
+                      ( MkLRUCache c (s `minus` 1) tc1 queue'
+                      , Just (Just x, MkLRUCache1 cache)
+                      )
+                False =>
+                  ( MkLRUCache c s tc1 queue
+                  , Just (Just x, MkLRUCache1 cache)
+                  )
     ) t
 
 --------------------------------------------------------------------------------
