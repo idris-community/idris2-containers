@@ -59,6 +59,11 @@ Foldable (Elem k p) where
   foldr f z = Data.OrdPSQ.Internal.Elem.foldr f z
   foldl f z = Data.OrdPSQ.Internal.Elem.foldl f z
 
+export
+Traversable (Elem k p) where
+  traverse f (MkElem k p v) =
+    MkElem k p <$> f v
+
 --------------------------------------------------------------------------------
 --          LTree
 --------------------------------------------------------------------------------
@@ -126,6 +131,21 @@ Foldable (LTree k p) where
   foldr f z = Data.OrdPSQ.Internal.LTree.foldr f z
   foldl f z = Data.OrdPSQ.Internal.LTree.foldl f z
 
+export
+Traversable (LTree k p) where
+  traverse _ Start =
+    pure Start
+  traverse f (LLoser s e l k r) =
+    [| (\l', e', r' => LLoser s e' l' k r')
+         (traverse f l)
+         (traverse f e)
+         (traverse f r) |]
+  traverse f (RLoser s e l k r) =
+    [| (\l', e', r' => RLoser s e' l' k r')
+         (traverse f l)
+         (traverse f e)
+         (traverse f r) |]
+
 --------------------------------------------------------------------------------
 --          OrdPSQ
 --------------------------------------------------------------------------------
@@ -140,7 +160,42 @@ data OrdPSQ : (k : Type) -> (p : Type) -> (v : Type) -> Type where
          -> k
          -> OrdPSQ k p v
 
-%runElab derive "OrdPSQ" [Eq,Ord,Show]
+%runElab derive "OrdPSQ" [Show]
+
+--------------------------------------------------------------------------------
+--          Utility functions
+--------------------------------------------------------------------------------
+
+private
+elemToTuple : Elem k p v -> (k, p, v)
+elemToTuple (MkElem k p v) =
+  (k, p, v)
+
+private
+collectLosers :  LTree k p v
+              -> List (k, p, v)
+              -> List (k, p, v)
+collectLosers Start acc =
+  acc
+collectLosers (LLoser _ e l _ r) acc =
+  collectLosers l (elemToTuple e :: collectLosers r acc)
+collectLosers (RLoser _ e l _ r) acc =
+  collectLosers l (elemToTuple e :: collectLosers r acc)
+
+private
+bindings : OrdPSQ k p v -> List (k, p, v)
+bindings Void =
+  []
+bindings (Winner e t _) =
+  elemToTuple e :: collectLosers t []
+
+private
+orderedBindings :  Ord k
+                => OrdPSQ k p v
+                -> List (k, p, v)
+orderedBindings =
+  sortBy (\(k1, _, _), (k2, _, _) => compare k1 k2)
+    . bindings
 
 --------------------------------------------------------------------------------
 --          Balancing Internals
@@ -174,33 +229,56 @@ size' (LLoser s _ _ _ _) =
 size' (RLoser s _ _ _ _) =
   s
 
+--------------------------------------------------------------------------------
+--          Interfaces
+--------------------------------------------------------------------------------
+
+public export
+(Ord k, Eq p, Eq v) => Eq (OrdPSQ k p v) where
+  Void == Void =
+    True
+  q1@(Winner _ t1 _) == q2@(Winner _ t2 _) =
+    size' t1 == size' t2 &&
+    orderedBindings q1 == orderedBindings q2
+  _ == _ =
+    False
+
+public export
+(Ord k, Ord p, Ord v) => Ord (OrdPSQ k p v) where
+  compare q1 q2 =
+    compare (orderedBindings q1) (orderedBindings q2)
+
+--------------------------------------------------------------------------------
+--          Balancing Internals
+--------------------------------------------------------------------------------
+
 private
 left :  LTree k p v
-     -> LTree k p v
+     -> Maybe (LTree k p v)
 left Start               =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.left: empty loser tree"
+  Nothing
 left (LLoser _ _ tl _ _) =
-  tl
+  Just tl
 left (RLoser _ _ tl _ _) =
-  tl
+  Just tl
 
 private
 right :  LTree k p v
-      -> LTree k p v
+      -> Maybe (LTree k p v)
 right Start               =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.right: empty loser tree"
+  Nothing
 right (LLoser _ _ _ _ tr) =
-  tr
+  Just tr
 right (RLoser _ _ _ _ tr) =
-  tr
+  Just tr
 
 export
 maxKey :  OrdPSQ k p v
-       -> k
+       -> Maybe k
 maxKey Void           =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.maxKey: empty queue"
+  Nothing
 maxKey (Winner _ _ m) =
-  m
+  Just m
 
 private
 lLoser :  k
@@ -233,17 +311,17 @@ lSingleLeft :  Ord k
             -> LTree k p v
             -> k
             -> LTree k p v
-            -> LTree k p v
+            -> Maybe (LTree k p v)
 lSingleLeft k1 p1 v1 t1 m1 (LLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
   case (p1, k1) `beats` (p2, k2) of
     True  =>
-      lLoser k1 p1 v1 (rLoser k2 p2 v2 t1 m1 t2) m2 t3
+      Just (lLoser k1 p1 v1 (rLoser k2 p2 v2 t1 m1 t2) m2 t3)
     False =>
-      lLoser k2 p2 v2 (lLoser k1 p1 v1 t1 m1 t2) m2 t3
+      Just (lLoser k2 p2 v2 (lLoser k1 p1 v1 t1 m1 t2) m2 t3)
 lSingleLeft k1 p1 v1 t1 m1 (RLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-  rLoser k2 p2 v2 (lLoser k1 p1 v1 t1 m1 t2) m2 t3
+  Just (rLoser k2 p2 v2 (lLoser k1 p1 v1 t1 m1 t2) m2 t3)
 lSingleLeft _  _  _  _  _  _                                     =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.lSingleLeft: malformed tree"
+  Nothing
 
 private
 rSingleLeft :  k
@@ -252,13 +330,13 @@ rSingleLeft :  k
             -> LTree k p v
             -> k
             -> LTree k p v
-            -> LTree k p v
+            -> Maybe (LTree k p v)
 rSingleLeft k1 p1 v1 t1 m1 (LLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-    rLoser k1 p1 v1 (rLoser k2 p2 v2 t1 m1 t2) m2 t3
+  Just (rLoser k1 p1 v1 (rLoser k2 p2 v2 t1 m1 t2) m2 t3)
 rSingleLeft k1 p1 v1 t1 m1 (RLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-    rLoser k2 p2 v2 (rLoser k1 p1 v1 t1 m1 t2) m2 t3
+  Just (rLoser k2 p2 v2 (rLoser k1 p1 v1 t1 m1 t2) m2 t3)
 rSingleLeft _  _  _  _  _  _                                     =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.rSingleLeft: malformed tree"
+  Nothing
 
 private
 lSingleRight :  k
@@ -267,13 +345,13 @@ lSingleRight :  k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 lSingleRight k1 p1 v1 (LLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-    lLoser k2 p2 v2 t1 m1 (lLoser k1 p1 v1 t2 m2 t3)
+  Just (lLoser k2 p2 v2 t1 m1 (lLoser k1 p1 v1 t2 m2 t3))
 lSingleRight k1 p1 v1 (RLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-    lLoser k1 p1 v1 t1 m1 (lLoser k2 p2 v2 t2 m2 t3)
+  Just (lLoser k1 p1 v1 t1 m1 (lLoser k2 p2 v2 t2 m2 t3))
 lSingleRight _  _  _  _                                     _  _  =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.lSingleRight: malformed tree"
+  Nothing
 
 private
 rSingleRight :  Ord k
@@ -284,17 +362,17 @@ rSingleRight :  Ord k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 rSingleRight k1 p1 v1 (LLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-    lLoser k2 p2 v2 t1 m1 (rLoser k1 p1 v1 t2 m2 t3)
+  Just (lLoser k2 p2 v2 t1 m1 (rLoser k1 p1 v1 t2 m2 t3))
 rSingleRight k1 p1 v1 (RLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
   case (p1, k1) `beats` (p2, k2) of
     True  =>
-      rLoser k1 p1 v1 t1 m1 (lLoser k2 p2 v2 t2 m2 t3)
+      Just (rLoser k1 p1 v1 t1 m1 (lLoser k2 p2 v2 t2 m2 t3))
     False =>
-      rLoser k2 p2 v2 t1 m1 (rLoser k1 p1 v1 t2 m2 t3)
+      Just (rLoser k2 p2 v2 t1 m1 (rLoser k1 p1 v1 t2 m2 t3))
 rSingleRight _  _  _  _                                     _  _  =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.rSingleRight: malformed tree"
+  Nothing
 
 private
 lDoubleLeft :  Ord k
@@ -305,13 +383,21 @@ lDoubleLeft :  Ord k
             -> LTree k p v
             -> k
             -> LTree k p v
-            -> LTree k p v
+            -> Maybe (LTree k p v)
 lDoubleLeft k1 p1 v1 t1 m1 (LLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-  lSingleLeft k1 p1 v1 t1 m1 (lSingleRight k2 p2 v2 t2 m2 t3)
+  case (lSingleRight k2 p2 v2 t2 m2 t3) of
+    Nothing           =>
+      Nothing
+    Just lsingleright =>
+      lSingleLeft k1 p1 v1 t1 m1 lsingleright
 lDoubleLeft k1 p1 v1 t1 m1 (RLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-  lSingleLeft k1 p1 v1 t1 m1 (rSingleRight k2 p2 v2 t2 m2 t3)
+  case (rSingleRight k2 p2 v2 t2 m2 t3) of
+    Nothing           =>
+      Nothing
+    Just rsingleright =>
+      lSingleLeft k1 p1 v1 t1 m1 rsingleright
 lDoubleLeft _  _  _  _  _  _                                     =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.lDoubleLeft: malformed tree"
+  Nothing
 
 private
 lDoubleRight :  Ord k
@@ -322,13 +408,21 @@ lDoubleRight :  Ord k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 lDoubleRight k1 p1 v1 (LLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-  lSingleRight k1 p1 v1 (lSingleLeft k2 p2 v2 t1 m1 t2) m2 t3
+  case (lSingleLeft k2 p2 v2 t1 m1 t2) of
+    Nothing          =>
+      Nothing
+    Just lsingleleft =>
+      lSingleRight k1 p1 v1 lsingleleft m2 t3
 lDoubleRight k1 p1 v1 (RLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-  lSingleRight k1 p1 v1 (rSingleLeft k2 p2 v2 t1 m1 t2) m2 t3
+  case (rSingleLeft k2 p2 v2 t1 m1 t2) of
+    Nothing          =>
+      Nothing
+    Just rsingleleft =>
+      lSingleRight k1 p1 v1 rsingleleft m2 t3
 lDoubleRight _  _  _  _                                     _  _  =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.lDoubleRight: malformed tree"
+  Nothing
 
 private
 rDoubleLeft :  Ord k
@@ -339,13 +433,21 @@ rDoubleLeft :  Ord k
             -> LTree k p v
             -> k
             -> LTree k p v
-            -> LTree k p v
+            -> Maybe (LTree k p v)
 rDoubleLeft k1 p1 v1 t1 m1 (LLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-  rSingleLeft k1 p1 v1 t1 m1 (lSingleRight k2 p2 v2 t2 m2 t3)
+  case (lSingleRight k2 p2 v2 t2 m2 t3) of
+    Nothing           =>
+      Nothing
+    Just lsingleright =>
+      rSingleLeft k1 p1 v1 t1 m1 lsingleright
 rDoubleLeft k1 p1 v1 t1 m1 (RLoser _ (MkElem k2 p2 v2) t2 m2 t3) =
-  rSingleLeft k1 p1 v1 t1 m1 (rSingleRight k2 p2 v2 t2 m2 t3)
+  case (rSingleRight k2 p2 v2 t2 m2 t3) of
+    Nothing           =>
+      Nothing
+    Just rsingleright =>
+      rSingleLeft k1 p1 v1 t1 m1 rsingleright
 rDoubleLeft _  _  _  _  _  _                                     =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.rDoubleLeft: malformed tree"
+  Nothing
 
 private
 rDoubleRight :  Ord k
@@ -356,13 +458,21 @@ rDoubleRight :  Ord k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 rDoubleRight k1 p1 v1 (LLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-  rSingleRight k1 p1 v1 (lSingleLeft k2 p2 v2 t1 m1 t2) m2 t3
+  case (lSingleLeft k2 p2 v2 t1 m1 t2) of
+    Nothing          =>
+      Nothing
+    Just lsingleleft =>
+      rSingleRight k1 p1 v1 lsingleleft m2 t3
 rDoubleRight k1 p1 v1 (RLoser _ (MkElem k2 p2 v2) t1 m1 t2) m2 t3 =
-  rSingleRight k1 p1 v1 (rSingleLeft k2 p2 v2 t1 m1 t2) m2 t3
+  case (rSingleLeft k2 p2 v2 t1 m1 t2) of
+    Nothing          =>
+      Nothing
+    Just rsingleleft =>
+      rSingleRight k1 p1 v1 rsingleleft m2 t3
 rDoubleRight _  _  _  _                                     _  _  =
-  assert_total $ idris_crash "Data.OrdPSQ.Internal.rDoubleRight: malformed tree"
+  Nothing
 
 private
 lBalanceLeft :  Ord k
@@ -373,13 +483,21 @@ lBalanceLeft :  Ord k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 lBalanceLeft  k p v l m r =
-  case size' (left r) < size' (right r) of
-    True  =>
-      lSingleLeft k p v l m r
-    False =>
-      lDoubleLeft k p v l m r
+  case (left r, right r) of
+    (Nothing, Nothing)        =>
+      Nothing
+    (Nothing, _)              =>
+      Nothing
+    (_, Nothing)              =>
+      Nothing
+    (Just leftr, Just rightr) =>
+      case size' leftr < size' rightr of
+        True  =>
+          lSingleLeft k p v l m r
+        False =>
+          lDoubleLeft k p v l m r
 
 private
 lBalanceRight :  Ord k
@@ -390,13 +508,21 @@ lBalanceRight :  Ord k
               -> LTree k p v
               -> k
               -> LTree k p v
-              -> LTree k p v
+              -> Maybe (LTree k p v)
 lBalanceRight k p v l m r =
-  case size' (left l) > size' (right l) of
-    True  =>
-      lSingleRight k p v l m r
-    False =>
-      lDoubleRight k p v l m r
+  case (left l, right l) of
+    (Nothing, Nothing)        =>
+      Nothing
+    (Nothing, _)              =>
+      Nothing
+    (_, Nothing)              =>
+      Nothing
+    (Just leftl, Just rightl) =>
+      case size' leftl > size' rightl of
+        True  =>
+          lSingleRight k p v l m r
+        False =>
+          lDoubleRight k p v l m r
 
 private
 rBalanceLeft :  Ord k
@@ -407,13 +533,21 @@ rBalanceLeft :  Ord k
              -> LTree k p v
              -> k
              -> LTree k p v
-             -> LTree k p v
+             -> Maybe (LTree k p v)
 rBalanceLeft  k p v l m r =
-  case size' (left r) < size' (right r) of
-    True  =>
-      rSingleLeft k p v l m r
-    False =>
-      rDoubleLeft k p v l m r
+  case (left r, right r) of
+    (Nothing, Nothing)        =>
+      Nothing
+    (Nothing, _)              =>
+      Nothing
+    (_, Nothing)              =>
+      Nothing
+    (Just leftr, Just rightr) =>
+      case size' leftr < size' rightr of
+        True  =>
+          rSingleLeft k p v l m r
+        False =>
+          rDoubleLeft k p v l m r
 
 private
 rBalanceRight :  Ord k
@@ -424,13 +558,21 @@ rBalanceRight :  Ord k
               -> LTree k p v
               -> k
               -> LTree k p v
-              -> LTree k p v
+              -> Maybe (LTree k p v)
 rBalanceRight k p v l m r =
-  case size' (left l) > size' (right l) of
-    True  =>
-      rSingleRight k p v l m r
-    False =>
-      rDoubleRight k p v l m r
+  case (left l, right l) of
+    (Nothing, Nothing)        =>
+      Nothing
+    (Nothing, _)              =>
+      Nothing
+    (_, Nothing)              =>
+      Nothing
+    (Just leftl, Just rightl) =>
+      case size' leftl > size' rightl of
+        True  =>
+          rSingleRight k p v l m r
+        False =>
+          rDoubleRight k p v l m r
 
 private
 lBalance :  Ord k
@@ -441,11 +583,11 @@ lBalance :  Ord k
          -> LTree k p v
          -> k
          -> LTree k p v
-         -> LTree k p v
+         -> Maybe (LTree k p v)
 lBalance k p v Start m r     =
-  lLoser k p v Start m r
+  Just (lLoser k p v Start m r)
 lBalance k p v l     m Start =
-  lLoser k p v l m Start
+  Just (lLoser k p v l m Start)
 lBalance k p v l     m r     =
   case size' r > omega * size' l of
     True  =>
@@ -455,7 +597,7 @@ lBalance k p v l     m r     =
         True  =>
           lBalanceRight k p v l m r
         False =>
-          lLoser k p v l m r
+          Just (lLoser k p v l m r)
 
 private
 rBalance :  Ord k
@@ -466,11 +608,11 @@ rBalance :  Ord k
          -> LTree k p v
          -> k
          -> LTree k p v
-         -> LTree k p v
+         -> Maybe (LTree k p v)
 rBalance k p v Start m r     =
-  rLoser k p v Start m r
+  Just (rLoser k p v Start m r)
 rBalance k p v l     m Start =
-  rLoser k p v l m Start
+  Just (rLoser k p v l m Start)
 rBalance k p v l     m r     =
   case size' r > omega * size' l of
     True  =>
@@ -480,7 +622,7 @@ rBalance k p v l     m r     =
         True  =>
           rBalanceRight k p v l m r
         False =>
-          rLoser k p v l m r
+          Just (rLoser k p v l m r)
 
 --------------------------------------------------------------------------------
 --          Tournament View
@@ -495,7 +637,37 @@ data TourView : (k : Type) -> (p : Type) -> (v : Type) -> Type where
          -> OrdPSQ k p v
          -> TourView k p v
 
-%runElab derive "TourView" [Eq,Ord,Show]
+%runElab derive "TourView" [Show]
+
+public export
+(Ord k, Eq p, Eq v) => Eq (TourView k p v) where
+  Null == Null =
+    True
+  (Single e1) == (Single e2) =
+    e1 == e2
+  (Play l1 r1) == (Play l2 r2) =
+    l1 == l2 && r1 == r2
+  _ == _ =
+    False
+
+public export
+(Ord k, Ord p, Ord v) => Ord (TourView k p v) where
+  compare Null Null =
+    EQ
+  compare Null _ =
+    LT
+  compare _ Null =
+    GT
+  compare (Single e1) (Single e2) =
+    compare e1 e2
+  compare (Single _) (Play _ _) =
+    LT
+  compare (Play _ _) (Single _) =
+    GT
+  compare (Play l1 r1) (Play l2 r2) =
+    case compare l1 l2 of
+      EQ  => compare r1 r2
+      res => res
 
 export
 tourView :  OrdPSQ k p v
@@ -517,14 +689,22 @@ play :  Ord k
      => Ord p
      => OrdPSQ k p v
      -> OrdPSQ k p v
-     -> OrdPSQ k p v
+     -> Maybe (OrdPSQ k p v)
 Void                          `play` t'                                  =
-  t'
+  Just t'
 t                             `play` Void                                =
-  t
+  Just t
 (Winner e@(MkElem k p v) t m) `play` (Winner e'@(MkElem k' p' v') t' m') =
   case (p, k) `beats` (p', k') of
     True  =>
-      Winner e (rBalance k' p' v' t m t') m'
+      case (rBalance k' p' v' t m t') of
+        Nothing       =>
+          Nothing
+        Just rbalance =>
+          Just (Winner e rbalance m')
     False =>
-      Winner e' (lBalance k p v t m t') m'
+      case (lBalance k p v t m t') of
+        Nothing       =>
+          Nothing
+        Just lbalance =>
+          Just (Winner e' lbalance m')

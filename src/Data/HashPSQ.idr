@@ -25,30 +25,26 @@ ins :  Eq k
     -> v
     -> Maybe (p, Bucket k p v)
     -> Maybe (p, Bucket k p v)
-ins k p v Nothing                        =
-  Just (p, MkBucket k v (OrdPSQ.empty))
+ins k p v Nothing =
+  Just (p, MkBucket k v OrdPSQ.empty)
 ins k p v (Just (p', MkBucket k' v' os)) =
   case k' == k of
-    True  =>
-      -- Tricky: p might have less priority than an item in os.
-      Just (mkBucket k p v os)
+    True =>
+      mkBucket k p v os
     False =>
       case p' < p || (p == p' && k' < k) of
-        True  =>
-          Just (p', MkBucket k' v' (OrdPSQ.insert k p v os))
-        False =>
-          case OrdPSQ.member k os of
-            True  =>
-              -- This is a bit tricky: k might already be present in 'os' and we
-              -- don't want to end up with duplicate keys.
-              Just (p, MkBucket k v (OrdPSQ.insert k' p' v' (OrdPSQ.delete k os)))
-            False =>
-              Just (p, MkBucket k v (OrdPSQ.insert k' p' v' os))
+        True => do
+          os' <- OrdPSQ.insert k p v os
+          Just (p', MkBucket k' v' os')
+        False => do
+          os'  <- OrdPSQ.delete k os
+          os'' <- OrdPSQ.insert k' p' v' os'
+          Just (p, MkBucket k v os'')
 
 ||| Insert a new key, priority and value into the queue.
-||| If the key is already present in the queue,
-||| the associated priority and value are
-||| replaced with the supplied priority and value. O(min(n, W))
+||| If the key is already present, its priority and value
+||| are replaced with the supplied priority and value.
+||| Returns Nothing if insertion fails.
 export
 insert :  Hashable k
        => Ord k
@@ -57,11 +53,18 @@ insert :  Hashable k
        -> p
        -> v
        -> HashPSQ k p v
-       -> HashPSQ k p v
+       -> Maybe (HashPSQ k p v)
 insert k p v (MkHashPSQ npsq) =
-  MkHashPSQ $
-    snd     $
-      NatPSQ.alter (\x => ((), ins k p v x)) (cast $ hash k) npsq
+  let h : Nat = cast (hash k)
+   in case NatPSQ.deleteView h npsq of
+        Nothing => do
+          (bp, bucket) <- ins k p v Nothing
+          Just (MkHashPSQ
+            (NatPSQ.unsafeInsertNew h bp bucket npsq))
+        Just (bp, bucket, npsq') => do
+          (bp', bucket') <- ins k p v (Just (bp, bucket))
+          Just (MkHashPSQ
+            (NatPSQ.unsafeInsertNew h bp' bucket' npsq'))
 
 --------------------------------------------------------------------------------
 --          Construction
@@ -83,7 +86,11 @@ singleton :  Hashable k
           -> v
           -> HashPSQ k p v
 singleton k p v =
-  Data.HashPSQ.insert k p v empty
+  MkHashPSQ
+    (NatPSQ.singleton
+      (cast $ hash k)
+      p
+      (MkBucket k v OrdPSQ.empty))
 
 --------------------------------------------------------------------------------
 --          Query
@@ -167,33 +174,71 @@ findMin (MkHashPSQ npsq) =
 --          Views
 --------------------------------------------------------------------------------
 
+||| Convert a collision queue into an optional bucket,
+||| distinguishing an empty queue from a balancing failure.
+private
+toBucketChecked :  Ord k
+                => Ord p
+                => OrdPSQ k p v
+                -> Maybe (Maybe (p, Bucket k p v))
+toBucketChecked opsq =
+  case OrdPSQ.null opsq of
+    True =>
+      Just Nothing
+    False =>
+      Just <$> toBucket opsq
+
 private
 deleteV :  Eq k
         => Ord k
         => Ord p
         => k
         -> Maybe (p, Bucket k p v)
-        -> (Maybe (p, v), Maybe (p, Bucket k p v))
-deleteV _ Nothing                         =
-  (Nothing, Nothing)
+        -> Maybe (Maybe (p, v), Maybe (p, Bucket k p v))
+deleteV _ Nothing =
+  Just (Nothing, Nothing)
 deleteV k (Just (p, MkBucket bk bx opsq)) =
   case k == bk of
-    True  =>
-      case OrdPSQ.minView opsq of
-        Nothing                  =>
-          (Just (p, bx), Nothing)
-        Just (k', p', x', opsq') =>
-          (Just (p, bx), Just (p', MkBucket k' x' opsq'))
+    True => do
+      bucket <- toBucketChecked opsq
+      Just (Just (p, bx), bucket)
     False =>
-      case OrdPSQ.deleteView k opsq of
-        Nothing              =>
-          (Nothing,       Nothing)
-        Just (p', x', opsq') =>
-          (Just (p', x'), Just (p, MkBucket bk bx opsq'))
+      case OrdPSQ.lookup k opsq of
+        Nothing =>
+          Just (Nothing, Just (p, MkBucket bk bx opsq))
+        Just (p', x') => do
+          opsq' <- OrdPSQ.delete k opsq
+          Just (Just (p', x'), Just (p, MkBucket bk bx opsq'))
 
-||| Delete a key and its priority and value from the queue. If
-||| the key was present, the associated priority and value are returned in
-||| addition to the updated queue. O(min(n, W))
+private
+deleteViewChecked :  Hashable k
+                  => Ord k
+                  => Ord p
+                  => k
+                  -> HashPSQ k p v
+                  -> Maybe (Maybe (p, v), HashPSQ k p v)
+deleteViewChecked k (MkHashPSQ npsq) =
+  let h : Nat = cast (hash k)
+   in case NatPSQ.deleteView h npsq of
+        Nothing =>
+          Just (Nothing, MkHashPSQ npsq)
+        Just (p, bucket, npsq') => do
+          (mbpv, mbbucket) <- deleteV k (Just (p, bucket))
+          case mbpv of
+            Nothing =>
+              Just (Nothing, MkHashPSQ npsq)
+            Just pv =>
+              case mbbucket of
+                Nothing =>
+                  Just (Just pv, MkHashPSQ npsq')
+                Just (bp, bucket') =>
+                  Just (Just pv, MkHashPSQ
+                    (NatPSQ.unsafeInsertNew h bp bucket' npsq'))
+
+||| Delete a key and its priority and value from the queue.
+||| If the key was present, its associated priority and value
+||| are returned in addition to the updated queue.
+||| Returns Nothing if the key is absent or deletion fails.
 export
 deleteView :  Hashable k
            => Ord k
@@ -201,16 +246,15 @@ deleteView :  Hashable k
            => k
            -> HashPSQ k p v
            -> Maybe (p, v, HashPSQ k p v)
-deleteView k (MkHashPSQ npsq) =
-  case NatPSQ.alter (\x => deleteV k x) (cast $ hash k) npsq of
-    (Nothing,     _    ) =>
-      Nothing
-    (Just (p, x), npsq') =>
-      Just (p, x, MkHashPSQ npsq')
+deleteView k psq = do
+  (mbpv, psq') <- deleteViewChecked k psq
+  (p, v) <- mbpv
+  Just (p, v, psq')
 
-||| Insert a new key, priority and value into the queue. If the key
-||| is already present in the queue, then the evicted priority and value can be
-||| found the first element of the returned tuple. O(min(n, W))
+||| Insert a new key, priority and value into the queue.
+||| If the key is already present, the evicted priority and
+||| value are returned alongside the updated queue.
+||| Returns Nothing if insertion fails.
 export
 insertView :  Hashable k
            => Ord k
@@ -219,13 +263,10 @@ insertView :  Hashable k
            -> p
            -> v
            -> HashPSQ k p v
-           -> (Maybe (p, v), HashPSQ k p v)
-insertView k p x t =
-  case deleteView k t of
-    Nothing          =>
-      (Nothing,       insert k p x t)
-    Just (p', x', _) =>
-      (Just (p', x'), insert k p x t)
+           -> Maybe (Maybe (p, v), HashPSQ k p v)
+insertView k p x t = do
+  t' <- insert k p x t
+  Just (Data.HashPSQ.lookup k t, t')
 
 private
 minV :  Ord k
@@ -242,107 +283,108 @@ minV (Just (h, p, MkBucket k x os)) =
       (Just (k, p, x), Just (h, p', MkBucket k' x' os'))
 
 ||| Retrieve the binding with the least priority, and the
-||| rest of the queue stripped of that binding. O(min(n, W))
+||| rest of the queue stripped of that binding.
+||| Returns Nothing if the queue is empty or deletion fails.
 export
 minView :  Hashable k
         => Ord k
         => Ord p
         => HashPSQ k p v
         -> Maybe (k, p, v, HashPSQ k p v)
-minView (MkHashPSQ npsq) =
-  case NatPSQ.alterMin minV npsq of
-    (Nothing       , _    ) =>
-      Nothing
-    (Just (k, p, x), npsq') =>
+minView (MkHashPSQ npsq) = do
+  (h, p, MkBucket k x os, npsq') <- NatPSQ.minView npsq
+  mbbucket <- toBucketChecked os
+  case mbbucket of
+    Nothing =>
       Just (k, p, x, MkHashPSQ npsq')
+    Just (bp, bucket) =>
+      Just (k, p, x, MkHashPSQ
+        (NatPSQ.unsafeInsertNew h bp bucket npsq'))
 
-||| Return a list of elements ordered by key whose priorities are at most pt,
+||| Return a list of elements whose priorities are at most pt,
 ||| and the rest of the queue stripped of these elements.
-||| The returned list of elements can be in any order: no guarantees there.
-export
+||| The returned list of elements can be in any order.
+||| Returns Nothing if an internal operation fails.
+export covering
 atMostView :  Hashable k
            => Ord k
            => Ord p
            => p
            -> HashPSQ k p v
-           -> (List (k, p, v), HashPSQ k p v)
-atMostView pt (MkHashPSQ t0) =
-  let -- First we use NatPSQ.atMostView to get a collection of buckets that have
-      -- AT LEAST one element with a low priority.  Buckets will usually only
-      -- contain a single element.
-      (buckets, t1) = NatPSQ.atMostView pt t0
-      -- We now need to run through the buckets.  This will give us a list of
-      -- elements to return and a bunch of buckets to re-insert.
-      (returns, reinserts) = go Nil Nil buckets
-      -- Now we can do the re-insertion pass.
-      t2 = foldl
-             (\t, (p, b@(MkBucket k _ _)) => NatPSQ.unsafeInsertNew (cast $ hash k) p b t)
+           -> Maybe (List (k, p, v), HashPSQ k p v)
+atMostView pt (MkHashPSQ t0) = do
+  let (buckets, t1) = NatPSQ.atMostView pt t0
+  (returns, reinserts) <- go Nil Nil buckets
+  let t2 = foldl
+             (\t, (h, p, b) =>
+                NatPSQ.unsafeInsertNew h p b t)
              t1
              reinserts
-
-    in (returns, MkHashPSQ t2)
-    where
-      -- We use two accumulators, for returns and re-inserts.
-      go :  List (k, p, v)
-         -> List (p, Bucket k p v)
-         -> List (a, p, Bucket k p v)
-         -> (List (k, p, v), List (p, Bucket k p v))
-      go rets reins []                                =
-        (rets, reins)
-      go rets reins ((_, p, MkBucket k v opsq) :: bs) =
-          -- Note that 'elems' should be very small, ideally a null list.
-          let (elems, opsq') = OrdPSQ.atMostView pt opsq
-              rets'          = (k, p, v) :: elems ++ rets
-              reins'         = case toBucket opsq' of
-                                 Nothing      =>
-                                   reins
-                                 Just (p', b) =>
-                                   ((p', b) :: reins)
-            in go rets' reins' bs
+  Just (returns, MkHashPSQ t2)
+  where
+    go :  List (k, p, v)
+       -> List (Nat, p, Bucket k p v)
+       -> List (Nat, p, Bucket k p v)
+       -> Maybe (List (k, p, v),
+                 List (Nat, p, Bucket k p v))
+    go rets reins [] =
+      Just (rets, reins)
+    go rets reins ((h, p, MkBucket k v opsq) :: bs) = do
+      (elems, opsq') <- OrdPSQ.atMostView pt opsq
+      mbbucket <- toBucketChecked opsq'
+      let rets' = (k, p, v) :: elems ++ rets
+      case mbbucket of
+        Nothing =>
+          go rets' reins bs
+        Just (p', b) =>
+          go rets' ((h, p', b) :: reins) bs
 
 --------------------------------------------------------------------------------
 --          Delete
 --------------------------------------------------------------------------------
 
-||| Delete a key and its priority and value from the queue.
-||| When the key is not a member of the queue, the original queue is returned. O(min(n, W))
+||| Delete a key, its priority, and its value from the queue.
+||| When the key is not a member of the queue,
+||| the original queue is returned.
+||| Returns Nothing if deletion fails.
 export
 delete :  Hashable k
        => Ord k
        => Ord p
        => k
        -> HashPSQ k p v
-       -> HashPSQ k p v
-delete k t =
-  case deleteView k t of
-    Nothing         =>
-      t
-    Just (_, _, t') =>
-      t'
+       -> Maybe (HashPSQ k p v)
+delete k psq =
+  snd <$> deleteViewChecked k psq
 
 ||| Delete the binding with the least priority, and return the
 ||| rest of the queue stripped of that binding.
-||| In case the queue is empty, the empty queue is returned again. O(min(n, W))
+||| In case the queue is empty, the empty queue is returned again.
+||| Returns Nothing if deletion fails.
 export
 deleteMin :  Hashable k
           => Ord k
           => Ord p
           => HashPSQ k p v
-          -> HashPSQ k p v
+          -> Maybe (HashPSQ k p v)
 deleteMin t =
-  case minView t of
-    Nothing            =>
-      t
-    Just (_, _, _, t') =>
-      t'
+  case Data.HashPSQ.null t of
+    True =>
+      Just t
+    False => do
+      (_, _, _, t') <- minView t
+      Just t'
 
 --------------------------------------------------------------------------------
 --          Alter
 --------------------------------------------------------------------------------
 
-||| The expression, alter f k queue, alters the value x at k, or absence thereof.
-||| alter can be used to insert, delete, or update a value in a queue.
-||| It also allows you to calculate an additional value b. O(min(n, w))
+||| The expression alter f k queue alters the value x at k,
+||| or absence thereof.
+||| alter can be used to insert, delete, or update a value
+||| in a queue.
+||| It also allows you to calculate an additional value b.
+||| Returns Nothing if an internal operation fails.
 export
 alter :  Hashable k
       => Ord k
@@ -350,56 +392,48 @@ alter :  Hashable k
       => (Maybe (p, v) -> (b, Maybe (p, v)))
       -> k
       -> HashPSQ k p v
-      -> (b, HashPSQ k p v)
-alter f k (MkHashPSQ npsq) =
-  let h = cast $ hash k
-    in case NatPSQ.deleteView h npsq of
-         Nothing =>
-           case f Nothing of
-             (b, Nothing)     =>
-               (b, MkHashPSQ npsq)
-             (b, Just (p, x)) =>
-               (b, MkHashPSQ $ NatPSQ.unsafeInsertNew h p (MkBucket k x OrdPSQ.empty) npsq)
-         Just (bp, MkBucket bk bx opsq, npsq') =>
-           case k == bk of
-             True  =>
-               case f (Just (bp, bx)) of
-                 (b, Nothing) =>
-                   case toBucket opsq of
-                     Nothing             =>
-                       (b, MkHashPSQ npsq')
-                     Just (bp', bucket') =>
-                       (b, MkHashPSQ $ NatPSQ.unsafeInsertNew h bp' bucket' npsq')
-                 (b, Just (p, x)) =>
-                   let (bp', bucket') = mkBucket k p x opsq
-                     in (b, MkHashPSQ $ NatPSQ.unsafeInsertNew h bp' bucket' npsq')
-             False =>
-               let (b, opsq')     = OrdPSQ.alter f k opsq
-                   (bp', bucket') = mkBucket bk bp bx opsq'
-                 in (b, MkHashPSQ $ NatPSQ.unsafeInsertNew h bp' bucket' npsq')
+      -> Maybe (b, HashPSQ k p v)
+alter f k psq = do
+  (mbpv, psq') <- deleteViewChecked k psq
+  let (b, mbpv') = f mbpv
+  case mbpv' of
+    Nothing =>
+      Just (b, psq')
+    Just (p, v) => do
+      psq'' <- insert k p v psq'
+      Just (b, psq'')
 
 ||| A variant of alter which works on the element with the
 ||| minimum priority.
-||| Unlike alter, this variant also allows you to change the key of the element. O(min(n, W))
+||| Unlike alter, this variant also allows you to change
+||| the key of the element.
+||| Returns Nothing if an internal operation fails.
 export
 alterMin :  Hashable k
          => Ord k
          => Ord p
          => (Maybe (k, p, v) -> (b, Maybe (k, p, v)))
          -> HashPSQ k p v
-         -> (b, HashPSQ k p v)
+         -> Maybe (b, HashPSQ k p v)
 alterMin f t0 =
-  let (t, mbx)  = case minView t0 of
-                    Nothing             =>
-                      (t0, Nothing)
-                    Just (k, p, x, t0') =>
-                      (t0', Just (k, p, x))
-      (b, mbx') = f mbx
-    in case mbx' of
-         Nothing        =>
-           (b, t)
-         Just (k, p, x) =>
-           (b, insert k p x t)
+  case Data.HashPSQ.null t0 of
+    True =>
+      apply Nothing t0
+    False => do
+      (k, p, v, t) <- minView t0
+      apply (Just (k, p, v)) t
+  where
+    apply :  Maybe (k, p, v)
+          -> HashPSQ k p v
+          -> Maybe (b, HashPSQ k p v)
+    apply mbkpv t =
+      let (b, mbkpv') = f mbkpv
+       in case mbkpv' of
+            Nothing =>
+              Just (b, t)
+            Just (k, p, v) => do
+              t' <- insert k p v t
+              Just (b, t')
 
 --------------------------------------------------------------------------------
 --          Traversal
@@ -423,16 +457,26 @@ map f (MkHashPSQ npsq) =
 --------------------------------------------------------------------------------
 
 ||| Build a queue from a list of (key, priority, value) tuples.
-||| If the list contains more than one priority and value for the same key, the
-||| last priority and value for the key is retained. O(min(n, W))
+||| If the list contains more than one priority and value for the
+||| same key, the last priority and value for the key is retained.
+||| Returns Nothing if any insertion fails.
 export
 fromList :  Hashable k
          => Ord k
          => Ord p
          => List (k, p, v)
-         -> HashPSQ k p v
+         -> Maybe (HashPSQ k p v)
 fromList =
-  foldl (\psq, (k, p, x) => insert k p x psq) empty
+  go empty
+  where
+    go :  HashPSQ k p v
+       -> List (k, p, v)
+       -> Maybe (HashPSQ k p v)
+    go q [] =
+      Just q
+    go q ((k, p, v) :: xs) = do
+      q' <- insert k p v q
+      go q' xs
 
 ||| Convert a queue to a list of (key, priority, value) tuples. The
 ||| order of the list is not specified. O(n)

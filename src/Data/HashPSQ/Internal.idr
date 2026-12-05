@@ -23,7 +23,25 @@ data Bucket : (k : Type) -> (p : Type) -> (v : Type) -> Type where
            -> OrdPSQI.OrdPSQ k p v
            -> Bucket k p v
 
-%runElab derive "Bucket" [Eq,Ord,Show]
+%runElab derive "Bucket" [Show]
+
+public export
+(Ord k, Eq p, Eq v) => Eq (Bucket k p v) where
+  (MkBucket k1 v1 q1) == (MkBucket k2 v2 q2) =
+    k1 == k2 &&
+    v1 == v2 &&
+    q1 == q2
+
+public export
+(Ord k, Ord p, Ord v) => Ord (Bucket k p v) where
+  compare (MkBucket k1 v1 q1) (MkBucket k2 v2 q2) =
+    case compare k1 k2 of
+      EQ =>
+        case compare v1 v2 of
+          EQ  => compare q1 q2
+          res => res
+      res =>
+        res
 
 export
 toBucket :  Ord k
@@ -39,6 +57,7 @@ toBucket opsq =
 
 ||| Smart constructor which takes care of placing the minimum element directly
 ||| in the Bucket.
+||| Returns Nothing if insertion or bucket construction fails.
 export
 mkBucket :  Ord k
          => Ord p
@@ -46,13 +65,10 @@ mkBucket :  Ord k
          -> p
          -> v
          -> OrdPSQI.OrdPSQ k p v
-         -> (p, Bucket k p v)
-mkBucket k p x opsq =
-  case toBucket (OrdPSQ.insert k p x opsq) of
-    Just bucket =>
-      bucket
-    Nothing     =>
-      assert_total $ idris_crash "Data.HashPSQ.Internal.mkBucket: internal error"
+         -> Maybe (p, Bucket k p v)
+mkBucket k p x opsq = do
+  opsq' <- OrdPSQ.insert k p x opsq
+  toBucket opsq'
 
 --------------------------------------------------------------------------------
 --          HashPSQ
@@ -69,4 +85,14 @@ data HashPSQ : (k : Type) -> (p : Type) -> (v : Type) -> Type where
   MkHashPSQ :  NatPSQI.NatPSQ p (Bucket k p v)
             -> HashPSQ k p v
 
-%runElab derive "HashPSQ" [Eq,Ord,Show]
+%runElab derive "HashPSQ" [Show]
+
+public export
+(Ord k, Eq p, Eq v) => Eq (HashPSQ k p v) where
+  (MkHashPSQ q1) == (MkHashPSQ q2) =
+    q1 == q2
+
+public export
+(Ord k, Ord p, Ord v) => Ord (HashPSQ k p v) where
+  compare (MkHashPSQ q1) (MkHashPSQ q2) =
+    compare q1 q2
