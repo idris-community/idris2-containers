@@ -144,74 +144,87 @@ fromList :  List a
 fromList xs =
   MkSeq (foldr (\x, t => MkElem x `consTree` t) Empty xs)
 
-||| O(log(min(i, n-i))). The element at the specified position.
+||| The element at the specified position.
+||| Returns Nothing if the index is out of range or lookup fails.
+||| O(log(min(i, n-i)))
 export
 index :  Nat
       -> Seq a
       -> Maybe a
 index i (MkSeq t) =
-  if i < length' t
-    then
-      let (_, MkElem a) = lookupTree i t
-        in Just a
-    else
+  case i < length' t of
+    True =>
+      unElem . snd <$> lookupTree i t
+    False =>
       Nothing
 
-||| O(log(min(i, n-i))). Update the element at the specified position.
-||| If the position is out of range, the original sequence is returned.
+||| Update the element at the specified position.
+||| If the position is out of range, the original sequence
+||| is returned.
+||| Returns Nothing if an internal adjustment fails.
+||| O(log(min(i, n-i)))
 export
 adjust :  (a -> a)
        -> Nat
        -> Seq a
-       -> Seq a
+       -> Maybe (Seq a)
 adjust f i s@(MkSeq t) =
-  if i < length' t
-    then
-      MkSeq $ adjustTree (const (map f)) i t
-    else
-      s
+  case i < length' t of
+    True =>
+      MkSeq <$> adjustTree (const (map f)) i t
+    False =>
+      Just s
 
-||| O(log(min(i, n-i))). Replace the element at the specified position.
-||| If the position is out of range, the original sequence is returned.
+||| Replace the element at the specified position.
+||| If the position is out of range, the original sequence
+||| is returned.
+||| Returns Nothing if an internal adjustment fails.
+||| O(log(min(i, n-i)))
 export
 update :  Nat
        -> a
        -> Seq a
-       -> Seq a
+       -> Maybe (Seq a)
 update i a t =
   adjust (const a) i t
 
-||| O(log(min(i, n-i))). Split a sequence at a given position.
-||| splitAt i s = (take i s, drop i s)
+||| Split a sequence at a given position.
+||| If the position is greater than or equal to the sequence
+||| length, the original sequence and an empty sequence
+||| are returned.
+||| Returns Nothing if an internal splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 splitAt :  Nat
         -> Seq a
-        -> (Seq a, Seq a)
-splitAt i s@(MkSeq t) =
-  if i < length' t
-    then
-      let (l, r) = split i t
-        in (MkSeq l, MkSeq r)
-    else
-      (s, empty)
+        -> Maybe (Seq a, Seq a)
+splitAt i (MkSeq t) = do
+  (l, r) <- split i t
+  Just (MkSeq l, MkSeq r)
 
-||| O(log(min(i,n-i))). The first i elements of a sequence.
-||| If the sequence contains fewer than i elements, the whole sequence is returned.
+||| The first i elements of a sequence.
+||| If the sequence contains fewer than i elements,
+||| the whole sequence is returned.
+||| Returns Nothing if an internal splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 take :  Nat
      -> Seq a
-     -> Seq a
+     -> Maybe (Seq a)
 take i seq =
-  fst (splitAt i seq)
+  fst <$> splitAt i seq
 
-||| O(log(min(i,n-i))). Elements of a sequence after the first i.
-||| If the sequence contains fewer than i elements, the empty sequence is returned.
+||| Elements of a sequence after the first i.
+||| If the sequence contains fewer than i elements,
+||| the empty sequence is returned.
+||| Returns Nothing if an internal splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 drop :  Nat
      -> Seq a
-     -> Seq a
+     -> Maybe (Seq a)
 drop i seq =
-  snd (splitAt i seq)
+  snd <$> splitAt i seq
 
 ||| Dump the internal structure of the finger tree.
 export

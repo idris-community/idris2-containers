@@ -53,12 +53,15 @@ prop_replicate = property $ do
 prop_take : Property
 prop_take = property $ do
   vs <- forAll seqBits
-  toList (take 1 vs) === take 1 (toList vs)
+  vs' <- evalMaybe $ Data.Seq.Unsized.take 1 vs
+  toList vs' === Data.List.take 1 (toList vs)
 
 prop_drop : Property
 prop_drop = property $ do
   vs <- forAll seqBits
-  toList (drop ((length vs) `minus` 1) vs) === drop ((length vs) `minus` 1) (toList vs)
+  let n = length vs `minus` 1
+  vs' <- evalMaybe $ Data.Seq.Unsized.drop n vs
+  toList vs' === Data.List.drop n (toList vs)
 
 prop_cons : Property
 prop_cons = property $ do
@@ -103,12 +106,94 @@ prop_index_fix = property1 $ do
 
 prop_concat_fix : Property
 prop_concat_fix = property1 $ do
-  let vs  = fromList [1 .. 18] ++ fromList [19, 20]
-  (length vs, toList (take 19 vs), toList (drop 19 vs)) === ( 20
-                                                            , ( [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-                                                              , [20]
-                                                              )
-                                                            )
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1 .. 18])
+           ++ Data.Seq.Unsized.fromList [19, 20]
+  l <- evalMaybe $ Data.Seq.Unsized.take 19 vs
+  r <- evalMaybe $ Data.Seq.Unsized.drop 19 vs
+  (length vs, toList l, toList r) ===
+    (20, [1 .. 19], [20])
+
+prop_index : Property
+prop_index = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  Data.Seq.Unsized.index 0 vs === Just 1
+  Data.Seq.Unsized.index 1 vs === Just 2
+  Data.Seq.Unsized.index 2 vs === Just 3
+
+prop_index_outOfRange : Property
+prop_index_outOfRange = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  Data.Seq.Unsized.index 3 vs === Nothing
+  Data.Seq.Unsized.index 100 vs === Nothing
+
+prop_index_empty : Property
+prop_index_empty = property1 $
+  Data.Seq.Unsized.index 0
+    (the (Seq Integer) Data.Seq.Unsized.empty) === Nothing
+
+prop_adjust : Property
+prop_adjust = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  vs' <- evalMaybe $ Data.Seq.Unsized.adjust (+ 4) 1 vs
+  toList vs' === [1, 6, 3]
+
+prop_update : Property
+prop_update = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  vs' <- evalMaybe $ Data.Seq.Unsized.update 1 4 vs
+  toList vs' === [1, 4, 3]
+
+prop_adjust_outOfRange : Property
+prop_adjust_outOfRange = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  Data.Seq.Unsized.adjust (+ 4) 3 vs === Just vs
+
+prop_update_outOfRange : Property
+prop_update_outOfRange = property1 $ do
+  let vs = Data.Seq.Unsized.fromList
+             (the (List Integer) [1, 2, 3])
+  Data.Seq.Unsized.update 3 4 vs === Just vs
+
+prop_splitAt : Property
+prop_splitAt = property $ do
+  vs <- forAll seqBits
+  i  <- forAll (nat (linear 0 (length vs)))
+  (l, r) <- evalMaybe $ Data.Seq.Unsized.splitAt i vs
+  toList l === Data.List.take i (toList vs)
+  toList r === Data.List.drop i (toList vs)
+  toList (l ++ r) === toList vs
+  length l + length r === length vs
+
+prop_splitAt_outOfRange : Property
+prop_splitAt_outOfRange = property $ do
+  vs <- forAll seqBits
+  (l, r) <- evalMaybe $
+    Data.Seq.Unsized.splitAt (S (length vs)) vs
+  toList l === toList vs
+  toList r === []
+
+prop_splitAt_empty : Property
+prop_splitAt_empty = property1 $ do
+  let vs = the (Seq Integer) Data.Seq.Unsized.empty
+  (l, r) <- evalMaybe $ Data.Seq.Unsized.splitAt 0 vs
+  toList l === []
+  toList r === []
+
+prop_index_adjust : Property
+prop_index_adjust = property $ do
+  xs <- forAll (list (linear 1 100) anyBits8)
+  i  <- forAll (nat (linear 0 (length xs `minus` 1)))
+  let vs = Data.Seq.Unsized.fromList xs
+  v <- evalMaybe $ Data.Seq.Unsized.index i vs
+  vs' <- evalMaybe $ Data.Seq.Unsized.adjust (+ 1) i vs
+  Data.Seq.Unsized.index i vs' === Just (v + 1)
+  length vs' === length vs
 
 export
 props : Group
@@ -126,4 +211,15 @@ props = MkGroup "Seq (Unsized)"
   , ("prop_concat", prop_concat)
   , ("prop_index_fix", prop_index_fix)
   , ("prop_concat_fix", prop_concat_fix)
+  , ("prop_index", prop_index)
+  , ("prop_index_outOfRange", prop_index_outOfRange)
+  , ("prop_index_empty", prop_index_empty)
+  , ("prop_adjust", prop_adjust)
+  , ("prop_update", prop_update)
+  , ("prop_adjust_outOfRange", prop_adjust_outOfRange)
+  , ("prop_update_outOfRange", prop_update_outOfRange)
+  , ("prop_splitAt", prop_splitAt)
+  , ("prop_splitAt_outOfRange", prop_splitAt_outOfRange)
+  , ("prop_splitAt_empty", prop_splitAt_empty)
+  , ("prop_index_adjust", prop_index_adjust)
   ]

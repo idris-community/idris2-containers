@@ -62,10 +62,9 @@ replicateSeqUnsized n = do
   SU.replicate n 0
 
 export
-splitAtSeqUnsized : Nat -> (Seq Nat, Seq Nat)
-splitAtSeqUnsized n = do
-  let s = SU.fromList [0..n]
-  SU.splitAt (n `div` 2) s
+splitAtSeqUnsized : Nat -> Maybe (Seq Nat, Seq Nat)
+splitAtSeqUnsized n =
+  SU.splitAt (n `div` 2) (SU.fromList [0..n])
 
 export
 reverseSeqUnsized : Nat -> Seq Nat
