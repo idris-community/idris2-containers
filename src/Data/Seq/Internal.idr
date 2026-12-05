@@ -15,9 +15,6 @@ import Data.Zippable
 
 %default total
 
-err : String -> a
-err s = assert_total (idris_crash s)
-
 showApp : Show a => a -> String
 showApp = showPrec App
 
@@ -223,18 +220,28 @@ lookupNode i (Node3 _ a b c) =
       else (i `minus` sab, c)
 
 export
-lookupTree : Sized a => Nat -> FingerTree a -> (Nat, a)
-lookupTree _ Empty = err "lookupTree of empty tree"
-lookupTree i (Single x) = (i, x)
-lookupTree i (Deep _ pr m sf) =
+lookupTree :  Sized a
+           => Nat
+           -> FingerTree a
+           -> Maybe (Nat, a)
+lookupTree _ Empty =
+  Nothing
+lookupTree i (Single x) =
+  case i < size x of
+    True  => Just (i, x)
+    False => Nothing
+lookupTree i (Deep s pr m sf) =
   let spr = size pr
       spm = spr + size m
-  in if i < spr
-    then lookupDigit i pr
-    else if i < spm
-      then let (i', xs) = lookupTree (i `minus` spr) m
-           in lookupNode i' xs
-      else lookupDigit (i `minus` spm) sf
+    in if i >= s
+         then Nothing
+         else if i < spr
+           then Just (lookupDigit i pr)
+           else if i < spm
+             then do
+               (i', xs) <- lookupTree (i `minus` spr) m
+               Just (lookupNode i' xs)
+             else Just (lookupDigit (i `minus` spm) sf)
 
 -- Adjusting
 adjustDigit : Sized a => (Nat -> a -> a) -> Nat -> Digit a -> Digit a
@@ -280,18 +287,30 @@ adjustNode f i (Node3 s a b c) =
       else Node3 s a b (f (i `minus` sab) c)
 
 export
-adjustTree : Sized a => (Nat -> a -> a) -> Nat -> FingerTree a -> FingerTree a
-adjustTree _ _ Empty = err "adjustTree of empty tree"
-adjustTree f i (Single x) = Single (f i x)
+adjustTree :  Sized a
+           => (Nat -> a -> a)
+           -> Nat
+           -> FingerTree a
+           -> Maybe (FingerTree a)
+adjustTree _ _ Empty =
+  Nothing
+adjustTree f i (Single x) =
+  case i < size x of
+    True  => Just (Single (f i x))
+    False => Nothing
 adjustTree f i (Deep s pr m sf) =
   let spr = size pr
       spm = spr + size m
-  in if i < spr
-    then Deep s (adjustDigit f i pr) m sf
-    else if i < spm
-      then Deep s pr (adjustTree (adjustNode f) (i `minus` spr) m) sf
-      else Deep s pr m (adjustDigit f (i `minus` spm) sf)
-
+    in if i >= s
+         then Nothing
+         else if i < spr
+           then Just (Deep s (adjustDigit f i pr) m sf)
+           else if i < spm
+             then do
+               m' <- adjustTree (adjustNode f) (i `minus` spr) m
+               Just (Deep s pr m' sf)
+             else Just (Deep s pr m (adjustDigit f
+                                              (i `minus` spm) sf))
 
 -- Casting between types
 digitToTree : Sized a => Digit a -> FingerTree a
@@ -420,31 +439,56 @@ deepR pr m Nothing = case viewRTree m of
   Just (m', a) => Deep (size pr + size m) pr m' (nodeToDigit a)
 deepR pr m (Just sf) = deep pr m sf
 
-splitTree : Sized a => Nat -> FingerTree a -> Split (FingerTree a) a
-splitTree _ Empty = err "splitTree of empty tree"
-splitTree i (Single x) = MkSplit Empty x Empty
-splitTree i (Deep _ pr m sf) =
+splitTree :  Sized a
+          => Nat
+          -> FingerTree a
+          -> Maybe (Split (FingerTree a) a)
+splitTree _ Empty =
+  Nothing
+splitTree i (Single x) =
+  case i < size x of
+    True  => Just (MkSplit Empty x Empty)
+    False => Nothing
+splitTree i (Deep s pr m sf) =
   let spr = size pr
       spm = spr + size m
       im  = i `minus` spr
-  in if i < spr
-    then let MkSplit l x r = splitDigit i pr
-         in MkSplit (maybe Empty digitToTree l) x (deepL r m sf)
-    else if i < spm
-      then let MkSplit ml xs mr = splitTree im m
-               MkSplit l x r = splitNode (im `minus` size ml) xs
-           in MkSplit (deepR pr  ml l) x (deepL r mr sf)
-      else let MkSplit l x r = splitDigit (i `minus` spm) sf
-           in MkSplit (deepR pr  m  l) x (maybe Empty digitToTree r)
+    in if i >= s
+         then Nothing
+         else if i < spr
+           then
+             let MkSplit l x r = splitDigit i pr
+               in Just (MkSplit (maybe Empty digitToTree l)
+                                x
+                                (deepL r m sf))
+           else if i < spm
+             then do
+               MkSplit ml xs mr <- splitTree im m
+               let MkSplit l x r =
+                     splitNode (im `minus` size ml) xs
+               Just (MkSplit (deepR pr ml l)
+                             x
+                             (deepL r mr sf))
+             else
+               let MkSplit l x r =
+                     splitDigit (i `minus` spm) sf
+                 in Just (MkSplit (deepR pr m l)
+                                  x
+                                  (maybe Empty digitToTree r))
 
 export
-split : Nat -> FingerTree (Elem a) -> (FingerTree (Elem a), FingerTree (Elem a))
-split _ Empty = (Empty, Empty)
+split :  Nat
+      -> FingerTree (Elem a)
+      -> Maybe (FingerTree (Elem a), FingerTree (Elem a))
+split _ Empty =
+  Just (Empty, Empty)
 split i xs =
-  if size xs > i
-   then let MkSplit l x r = splitTree i xs in (l, x `consTree` r)
-   else (xs, Empty)
-
+  case size xs > i of
+    True => do
+      MkSplit l x r <- splitTree i xs
+      Just (l, x `consTree` r)
+    False =>
+      Just (xs, Empty)
 
 -- Concatenation
 mutual

@@ -15,10 +15,6 @@ import Data.Seq.Internal
 
 %default total
 
-err :  String
-    -> a
-err s = assert_total (idris_crash s)
-
 ||| A two-end finite sequence, with length in its type.
 export
 data Seq : Nat -> Type -> Type where
@@ -87,55 +83,55 @@ export
 MkSeq t1 ++ MkSeq t2 =
   MkSeq (addTree0 t1 t2)
 
-||| View from the left of the sequence. O(1)
+||| View from the left of the sequence.
+||| Returns Nothing if the underlying tree is unexpectedly empty.
+||| O(1)
 export
 viewl :  Seq (S n) a
-      -> (a, Seq n a)
+      -> Maybe (a, Seq n a)
 viewl (MkSeq tr) =
-  case viewLTree tr of
-    Just (MkElem a, tr') =>
-      (a, MkSeq tr')
-    Nothing              =>
-      err "viewl"
+  (\(MkElem a, tr') => (a, MkSeq tr')) <$> viewLTree tr
 
-||| The first element of the sequence. O(1)
+||| The first element of the sequence.
+||| Returns Nothing if the underlying view fails. O(1)
 export
 head :  Seq (S n) a
-     -> a
-head =
-  fst . viewl
+     -> Maybe a
+head seq =
+  fst <$> viewl seq
 
-||| The elements after the head of the sequence. O(1)
+||| The elements after the head of the sequence.
+||| Returns Nothing if the underlying view fails. O(1)
 export
 tail :  Seq (S n) a
-     -> Seq n a
-tail =
-  snd . viewl
+     -> Maybe (Seq n a)
+tail seq =
+  snd <$> viewl seq
 
-||| View from the right of the sequence. O(1)
+||| View from the right of the sequence.
+||| Returns Nothing if the underlying tree is unexpectedly empty.
+||| O(1)
 export
 viewr :  Seq (S n) a
-      -> (Seq n a, a)
+      -> Maybe (Seq n a, a)
 viewr (MkSeq tr) =
-  case viewRTree tr of
-    Just (tr', MkElem a) =>
-      (MkSeq tr', a)
-    Nothing              =>
-      err "viewr"
+  (\(tr', MkElem a) => (MkSeq tr', a)) <$> viewRTree tr
 
-||| The elements before the last element of the sequence. O(1)
+||| The elements before the last element of the sequence.
+||| Returns Nothing if the underlying view fails. O(1)
 export
 init :  Seq (S n) a
-     -> Seq n a
-init =
-  fst . viewr
+     -> Maybe (Seq n a)
+init seq =
+  fst <$> viewr seq
 
-||| The last element of the sequence. O(1)
+||| The last element of the sequence.
+||| Returns Nothing if the underlying view fails. O(1)
 export
 last :  Seq (S n) a
-     -> a
-last =
-  snd . viewr
+     -> Maybe a
+last seq =
+  snd <$> viewr seq
 
 ||| Turn a vector into a sequence. O(n)
 export
@@ -151,81 +147,98 @@ fromList :  (xs : List a)
 fromList xs =
   fromVect (Vect.fromList xs)
 
-||| Turn a sequence into a vector. O(n)
+||| Turn a sequence into a vector.
+||| Returns Nothing if the underlying tree does not contain
+||| exactly the number of elements specified by its type.
+||| O(n)
 export
 toVect :  {n : Nat}
        -> Seq n a
-       -> Vect n a
-toVect _  {n = 0}   =
-  []
-toVect ft {n = S _} =
-  let (x, ft') = viewl ft
-    in x :: toVect ft'
+       -> Maybe (Vect n a)
+toVect (MkSeq Empty) {n = 0} =
+  Just []
+toVect (MkSeq _) {n = 0} =
+  Nothing
+toVect ft {n = S _} = do
+  (x, ft') <- viewl ft
+  xs <- toVect ft'
+  Just (x :: xs)
 
-||| The element at the specified position. O(log(min(i, n-i)))
+||| The element at the specified position.
+||| Returns Nothing if the underlying lookup fails.
+||| O(log(min(i, n-i)))
 export
 index :  (i : Nat)
       -> (t : Seq n a)
       -> {auto ok : LT i n}
-      -> a
+      -> Maybe a
 index i (MkSeq t) =
-  let (_, MkElem a) = lookupTree i t
-    in a
+  unElem . snd <$> lookupTree i t
 
-||| The element at the specified position.
-||| Use Fin n to index instead. O(log(min(i, n-i)))
+||| The element at the specified position, indexed by Fin n.
+||| Returns Nothing if the underlying lookup fails.
+||| O(log(min(i, n-i)))
 export
 index' :  (t : Seq n a)
        -> (i : Fin n)
-       -> a
+       -> Maybe a
 index' (MkSeq t) fn =
-  let (_, MkElem a) = lookupTree (finToNat fn) t
-    in a
+  unElem . snd <$> lookupTree (finToNat fn) t
 
-||| Update the element at the specified position. O(log(min(i, n-i)))
+||| Update the element at the specified position.
+||| Returns Nothing if the underlying adjustment fails.
+||| O(log(min(i, n-i)))
 export
 adjust :  (f : a -> a)
        -> (i : Nat)
        -> (t : Seq n a)
        -> {auto ok : LT i n}
-       -> Seq n a
+       -> Maybe (Seq n a)
 adjust f i (MkSeq t) =
-  MkSeq $ adjustTree (const (map f)) i t
+  MkSeq <$> adjustTree (const (map f)) i t
 
-||| Replace the element at the specified position. O(log(min(i, n-i)))
+||| Replace the element at the specified position.
+||| Returns Nothing if the underlying adjustment fails.
+||| O(log(min(i, n-i)))
 export
 update :  (i : Nat)
        -> a
        -> (t : Seq n a)
        -> {auto ok : LT i n}
-       -> Seq n a
+       -> Maybe (Seq n a)
 update i a t =
   adjust (const a) i t
 
-||| Split a sequence at a given position. O(log(min(i, n-i)))
+||| Split a sequence at a given position.
+||| Returns Nothing if the underlying splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 splitAt :  (i : Nat)
         -> Seq (i + j) a
-        -> (Seq i a, Seq j a)
-splitAt i (MkSeq xs) =
-  let (l, r) = split i xs
-    in (MkSeq l, MkSeq r)
+        -> Maybe (Seq i a, Seq j a)
+splitAt i (MkSeq xs) = do
+  (l, r) <- split i xs
+  Just (MkSeq l, MkSeq r)
 
-||| The first i elements of a sequence. O(log(min(i, n-i)))
+||| The first i elements of a sequence.
+||| Returns Nothing if the underlying splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 take :  (i : Nat)
      -> Seq (i + j) a
-     -> Seq i a
+     -> Maybe (Seq i a)
 take i seq =
-  fst (splitAt i seq)
+  fst <$> splitAt i seq
 
-||| Elements of a sequence after the first i. O(log(min(i, n-i)))
+||| Elements of a sequence after the first i.
+||| Returns Nothing if the underlying splitting operation fails.
+||| O(log(min(i, n-i)))
 export
 drop :  (i : Nat)
      -> Seq (i + j) a
-     -> Seq j a
+     -> Maybe (Seq j a)
 drop i seq =
-  snd (splitAt i seq)
+  snd <$> splitAt i seq
 
 ||| Dump the internal structure of the finger tree.
 export

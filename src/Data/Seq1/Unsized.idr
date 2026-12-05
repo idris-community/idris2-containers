@@ -182,7 +182,8 @@ toList seq t =
              Just (x, tr') =>
                (assert_total (go tr' (sl :< x))) t
 
-||| O(log(min(i, n-i))). The element at the specified position.
+||| The element at the specified position. O(log(min(i, n-i)))
+||| Returns Nothing if the index is out of range or lookup fails.
 export
 index :  Nat
       -> Seq1 s e
@@ -190,35 +191,47 @@ index :  Nat
 index i (MkSeq1 tr) t =
   let tr' # t := read1 tr t
     in case i < length' tr' of
-         True  =>
-           let (_, MkElem a) := lookupTree i tr'
-            in Just a # t
+         True =>
+           case lookupTree i tr' of
+             Just (_, MkElem a) =>
+               Just a # t
+             Nothing =>
+               Nothing # t
          False =>
            Nothing # t
 
-||| O(log(min(i, n-i))). Update the element at the specified position.
-||| If the position is out of range, the original sequence is returned.
+||| Update the element at the specified position.
+||| Returns False if the index is out of range or adjustment fails.
+||| On failure, the original sequence remains unchanged.
+||| The operation is atomic. O(log(min(i, n-i)))
 export
 adjust :  (e -> e)
        -> Nat
        -> Seq1 s e
-       -> F1' s
+       -> F1 s Bool
 adjust f i (MkSeq1 tr) t =
-  casmod1 tr
+  casupdate1 tr
     (\tr' =>
       case i < length' tr' of
-        True  =>
-          adjustTree (const (map f)) i tr'
-        False => tr'
+        True =>
+          case adjustTree (const (map f)) i tr' of
+            Just tr'' =>
+              (tr'', True)
+            Nothing =>
+              (tr', False)
+        False =>
+          (tr', False)
     ) t
 
-||| O(log(min(i, n-i))). Replace the element at the specified position.
-||| If the position is out of range, the original sequence is returned.
+||| Replace the element at the specified position.
+||| Returns False if the index is out of range or replacement fails.
+||| On failure, the original sequence remains unchanged.
+||| The operation is atomic. O(log(min(i, n-i)))
 export
 update :  Nat
        -> e
        -> Seq1 s e
-       -> F1' s
+       -> F1 s Bool
 update i a seq t =
   adjust (const a) i seq t
 

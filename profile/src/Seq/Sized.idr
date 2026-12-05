@@ -54,11 +54,11 @@ replicateSeqSized n = do
   SS.replicate n 0
 
 export
-splitAtSeqSized : (xs : List Nat) -> Seq (length xs) Nat
+splitAtSeqSized : (xs : List Nat) -> Maybe (Seq (length xs) Nat)
 splitAtSeqSized xs = do
-  let v         = SS.fromList xs
-      (v', v'') = SS.splitAt Z v
-  v''
+  let v = SS.fromList xs
+  (v', v'') <- SS.splitAt Z v
+  pure (v' ++ v'')
 
 export
 reverseSeqSized : (xs : List Nat) -> Seq (length xs) Nat
