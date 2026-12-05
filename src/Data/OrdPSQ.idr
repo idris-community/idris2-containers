@@ -71,11 +71,15 @@ lookup key =
             False =>
               Nothing
         Play tl tr             =>
-          case key <= maxKey tl of
-            True  =>
-              go (assert_smaller t tl)
-            False =>
-              go (assert_smaller t tr)
+          case maxKey tl of
+            Nothing       =>
+              Nothing
+            Just maxkeytl =>
+              case key <= maxkeytl of
+                True  =>
+                  go (assert_smaller t tl)
+                False =>
+                  go (assert_smaller t tr)
 
 ||| Check if a key is present in the queue. O(log n)
 export
@@ -120,36 +124,40 @@ insert :  Ord k
        -> p
        -> v
        -> OrdPSQ k p v
-       -> OrdPSQ k p v
+       -> Maybe (OrdPSQ k p v)
 insert key priority value =
   go
   where
     go :  OrdPSQ k p v
-       -> OrdPSQ k p v
+       -> Maybe (OrdPSQ k p v)
     go t =
       case t of
-        Void                               =>
-          singleton key priority value
-        Winner (MkElem k' p' v') Start _   =>
+        Void =>
+          Just (singleton key priority value)
+        Winner (MkElem k' p' v') Start _ =>
           case compare key k' of
             LT =>
               singleton key priority value `play` singleton k' p' v'
             EQ =>
-              singleton key priority value
+              Just (singleton key priority value)
             GT =>
               singleton k' p' v' `play` singleton key priority value
-        Winner e (RLoser _ e' tl m tr) m'  =>
+        Winner e (RLoser _ e' tl m tr) m' =>
           case key <= m of
-            True  =>
-              go (assert_smaller t (Winner e tl m)) `play` (Winner e' tr m')
-            False =>
-              (Winner e tl m) `play` go (assert_smaller t (Winner e' tr m'))
-        Winner e (LLoser _ e' tl m tr) m'  =>
+            True => do
+              q <- go (assert_smaller t (Winner e tl m))
+              q `play` Winner e' tr m'
+            False => do
+              q <- go (assert_smaller t (Winner e' tr m'))
+              Winner e tl m `play` q
+        Winner e (LLoser _ e' tl m tr) m' =>
           case key <= m of
-            True  =>
-              go (assert_smaller t (Winner e' tl m)) `play` (Winner e tr m')
-            False =>
-              (Winner e' tl m) `play` go (assert_smaller t (Winner e tr m'))
+            True => do
+              q <- go (assert_smaller t (Winner e' tl m))
+              q `play` Winner e tr m'
+            False => do
+              q <- go (assert_smaller t (Winner e tr m'))
+              Winner e' tl m `play` q
 
 --------------------------------------------------------------------------------
 --          Traversals
@@ -254,51 +262,95 @@ foldl :  (b -> a -> b)
       -> b
       -> OrdPSQ k p a
       -> b
-foldl f z Void           =
+foldl f z Void =
   z
 foldl f z (Winner e l _) =
-  Prelude.foldl f (Data.OrdPSQ.Internal.LTree.foldl f z l) e
+  Data.OrdPSQ.Internal.LTree.foldl f (Prelude.foldl f z e) l
 
 --------------------------------------------------------------------------------
 --          Views
 --------------------------------------------------------------------------------
 
+||| Delete a binding, distinguishing an absent key from an
+||| internal balancing failure.
+private
+deleteViewChecked :  Ord k
+                  => Ord p
+                  => k
+                  -> OrdPSQ k p v
+                  -> Maybe (Maybe (p, v), OrdPSQ k p v)
+deleteViewChecked k psq =
+  case psq of
+    Void =>
+      Just (Nothing, Void)
+    Winner (MkElem k' p v) Start _ =>
+      case k == k' of
+        True =>
+          Just (Just (p, v), empty)
+        False =>
+          Just (Nothing, psq)
+    Winner e (RLoser _ e' tl m tr) m' =>
+      case k <= m of
+        True => do
+          (mbpv, q) <-
+            deleteViewChecked k (assert_smaller psq (Winner e tl m))
+          case mbpv of
+            Nothing =>
+              Just (Nothing, psq)
+            Just pv => do
+              q' <- q `play` Winner e' tr m'
+              Just (Just pv, q')
+        False => do
+          (mbpv, q) <-
+            deleteViewChecked k (assert_smaller psq (Winner e' tr m'))
+          case mbpv of
+            Nothing =>
+              Just (Nothing, psq)
+            Just pv => do
+              q' <- Winner e tl m `play` q
+              Just (Just pv, q')
+    Winner e (LLoser _ e' tl m tr) m' =>
+      case k <= m of
+        True => do
+          (mbpv, q) <-
+            deleteViewChecked k (assert_smaller psq (Winner e' tl m))
+          case mbpv of
+            Nothing =>
+              Just (Nothing, psq)
+            Just pv => do
+              q' <- q `play` Winner e tr m'
+              Just (Just pv, q')
+        False => do
+          (mbpv, q) <-
+            deleteViewChecked k (assert_smaller psq (Winner e tr m'))
+          case mbpv of
+            Nothing =>
+              Just (Nothing, psq)
+            Just pv => do
+              q' <- Winner e' tl m `play` q
+              Just (Just pv, q')
+
 ||| Delete a key and its priority and value from the queue.
-||| If the key was present, the associated priority and value are returned in addition
-||| to the updated queue. O(log n)
+||| If the key was present, the associated priority and value
+||| are returned in addition to the updated queue.
+||| Returns Nothing if the key is absent or deletion fails.
+||| O(log n)
 export
 deleteView :  Ord k
            => Ord p
            => k
            -> OrdPSQ k p v
            -> Maybe (p, v, OrdPSQ k p v)
-deleteView k psq =
-  case psq of
-    Void                               =>
-      Nothing
-    Winner (MkElem k' p v) Start _     =>
-      case k == k' of
-        True  =>
-          Just (p, v, empty)
-        False =>
-          Nothing
-    Winner e (RLoser _ e' tl m tr) m'  =>
-      case k <= m of
-        True  =>
-          map (\(p, v, q) => (p, v,  q `play` (Winner e' tr m'))) (deleteView k (assert_smaller psq (Winner e tl m)))
-        False =>
-          map (\(p, v, q) => (p, v,  (Winner e tl m) `play` q)) (deleteView k (assert_smaller psq (Winner e' tr m')))
-    Winner e (LLoser _ e' tl m tr) m'  =>
-      case k <= m of
-        True  =>
-          map (\(p, v, q) => (p, v, q `play` (Winner e tr m'))) (deleteView k (assert_smaller psq (Winner e' tl m)))
-        False =>
-          map (\(p, v, q) => (p, v, (Winner e' tl m) `play` q)) (deleteView k (assert_smaller psq (Winner e tr m')))
+deleteView k psq = do
+  (mbpv, q) <- deleteViewChecked k psq
+  (p, v)    <- mbpv
+  Just (p, v, q)
 
 ||| Insert a new key, priority and value into the queue.
 ||| If the key is already present in the queue,
-||| then the evicted priority and value can be
-||| found the first element of the returned tuple. O(log n)
+||| then the evicted priority and value can be found
+||| in the first element of the returned tuple.
+||| Returns Nothing if insertion fails. O(log n)
 export
 insertView :  Ord k
            => Ord p
@@ -306,75 +358,83 @@ insertView :  Ord k
            -> p
            -> v
            -> OrdPSQ k p v
-           -> (Maybe (p, v), OrdPSQ k p v)
-insertView k p x t =
-  case deleteView k t of
-    Nothing          =>
-      (Nothing,       insert k p x t)
-    Just (p', x', _) =>
-      (Just (p', x'), insert k p x t)
+           -> Maybe (Maybe (p, v), OrdPSQ k p v)
+insertView k p x t = do
+  t' <- insert k p x t
+  Just (lookup k t, t')
 
 private
 secondBest :  Ord k
            => Ord p
            => LTree k p v
            -> k
-           -> OrdPSQ k p v
-secondBest Start _                 =
-  Void
-secondBest (LLoser _ e tl m tr) m' =
-  Winner e tl m `play` secondBest tr m'
-secondBest (RLoser _ e tl m tr) m' =
-  secondBest tl m `play` Winner e tr m'
+           -> Maybe (OrdPSQ k p v)
+secondBest Start _ =
+  Just Void
+secondBest (LLoser _ e tl m tr) m' = do
+  q <- secondBest tr m'
+  Winner e tl m `play` q
+secondBest (RLoser _ e tl m tr) m' = do
+  q <- secondBest tl m
+  q `play` Winner e tr m'
 
 ||| Retrieve the binding with the least priority, and the
-||| rest of the queue stripped of that binding. O(log n)
+||| rest of the queue stripped of that binding.
+||| Returns Nothing if the queue is empty or deletion fails.
+||| O(log n)
 export
 minView :  Ord k
         => Ord p
         => OrdPSQ k p v
         -> Maybe (k, p, v, OrdPSQ k p v)
-minView Void                        =
+minView Void =
   Nothing
-minView (Winner (MkElem k p v) t m) =
-  Just (k, p, v, secondBest t m)
+minView (Winner (MkElem k p v) t m) = do
+  q <- secondBest t m
+  Just (k, p, v, q)
 
-||| Return a list of elements ordered by key whose priorities are at most pt,
+||| Return a list of elements whose priorities are at most pt,
 ||| and the rest of the queue stripped of these elements.
-||| The returned list of elements can be in any order: no guarantees there.
-export
+||| The returned list of elements can be in any order.
+||| Returns Nothing if an internal balancing operation fails.
+export covering
 atMostView :  Ord k
            => Ord p
            => p
            -> OrdPSQ k p v
-           -> (List (k, p, v), OrdPSQ k p v)
+           -> Maybe (List (k, p, v), OrdPSQ k p v)
 atMostView pt =
   go Nil
   where
-    go :  Ord a
-       => List (a, p, c)
-       -> OrdPSQ a p c
-       -> (List(a, p, c), OrdPSQ a p c)
+    go :  List (k, p, v)
+       -> OrdPSQ k p v
+       -> Maybe (List (k, p, v), OrdPSQ k p v)
     go acc psq =
       case psq of
-        Void                                             =>
-          (acc, Void)
-        (Winner (MkElem k p v) Start                 _)  =>
-          ((k, p, v) :: acc, Void)
-        (Winner e              (RLoser _ e' tl m tr) m') =>
-          let (acc',  t')  = go acc  (assert_smaller psq (Winner e  tl m))
-              (acc'', t'') = go acc' (assert_smaller psq (Winner e' tr m'))
-            in (acc'', t' `play` t'')
-        (Winner e              (LLoser _ e' tl m tr) m') =>
-          let (acc',  t')  = go acc  (assert_smaller psq (Winner e' tl m))
-              (acc'', t'') = go acc' (assert_smaller psq (Winner e  tr m'))
-            in (acc'', t' `play` t'')
-        t@(Winner (MkElem _ p _) _ _)                    =>
+        Void =>
+          Just (acc, Void)
+        Winner e@(MkElem k p v) t m' =>
           case p > pt of
-            True  =>
-              (acc, t)
+            True =>
+              Just (acc, psq)
             False =>
-              assert_total $ idris_crash "Data.OrdPSQ.atMostView: impossible case"
+              case t of
+                Start =>
+                  Just ((k, p, v) :: acc, Void)
+                RLoser _ e' tl m tr => do
+                  (acc', t') <-
+                    go acc (assert_smaller psq (Winner e tl m))
+                  (acc'', t'') <-
+                    go acc' (assert_smaller psq (Winner e' tr m'))
+                  q <- t' `play` t''
+                  Just (acc'', q)
+                LLoser _ e' tl m tr => do
+                  (acc', t') <-
+                    go acc (assert_smaller psq (Winner e' tl m))
+                  (acc'', t'') <-
+                    go acc' (assert_smaller psq (Winner e tr m'))
+                  q <- t' `play` t''
+                  Just (acc'', q)
 
 --------------------------------------------------------------------------------
 --          Delete/Update
@@ -382,102 +442,82 @@ atMostView pt =
 
 ||| Delete a key, its priority, and its value from the queue.
 ||| When the key is not a member of the queue,
-||| the original queue is returned. O(log n)
+||| the original queue is returned.
+||| Returns Nothing if deletion fails. O(log n)
 export
 delete :  Ord k
        => Ord p
        => k
        -> OrdPSQ k p v
-       -> OrdPSQ k p v
-delete key =
-  go
-  where
-    go :  OrdPSQ k p v
-       -> OrdPSQ k p v
-    go t =
-      case t of
-        Void                               =>
-          empty
-        Winner (MkElem k' p v) Start _     =>
-          case key == k' of
-            True  =>
-              empty
-            False =>
-              singleton k' p v
-        Winner e (RLoser _ e' tl m tr) m'  =>
-          case key <= m of
-            True  =>
-              go (assert_smaller t (Winner e tl m)) `play` (Winner e' tr m')
-            False =>
-              (Winner e tl m) `play` go (assert_smaller t (Winner e' tr m'))
-        Winner e (LLoser _ e' tl m tr) m'  =>
-          case key <= m of
-            True  =>
-              go (assert_smaller t (Winner e' tl m)) `play` (Winner e tr m')
-            False =>
-              (Winner e' tl m) `play` go (assert_smaller t (Winner e tr m'))
+       -> Maybe (OrdPSQ k p v)
+delete k psq =
+  snd <$> deleteViewChecked k psq
 
 ||| Delete the binding with the least priority, and return the
 ||| rest of the queue stripped of that binding.
-||| In case the queue is empty, the empty queue is returned again. O(log n)
+||| In case the queue is empty, the empty queue is returned again.
+||| Returns Nothing if deletion fails. O(log n)
 export
 deleteMin :  Ord k
           => Ord p
           => OrdPSQ k p v
-          -> OrdPSQ k p v
-deleteMin t =
-  case minView t of
-    Nothing            =>
-      t
-    Just (_, _, _, t') =>
-      t'
+          -> Maybe (OrdPSQ k p v)
+deleteMin Void =
+  Just Void
+deleteMin (Winner _ t m) =
+  secondBest t m
 
 ||| The expression alter f k queue alters the value x at k, or
 ||| absence thereof.
 ||| alter can be used to insert, delete, or update a value in a queue.
-||| It also allows you to calculate an additional value b. O(log n)
+||| It also allows you to calculate an additional value b.
+||| Returns Nothing if an internal balancing operation fails.
+||| O(log n)
 export
 alter :  Ord k
       => Ord p
       => (Maybe (p, v) -> (b, Maybe (p, v)))
       -> k
       -> OrdPSQ k p v
-      -> (b, OrdPSQ k p v)
-alter f k psq =
-  let (psq', mbpv) = case deleteView k psq of
-                       Nothing          =>
-                         (psq, Nothing)
-                       Just (p, v, psq) =>
-                         (psq, Just (p, v))
-      (b, mbpv') = f mbpv
-    in case mbpv' of
-         Nothing     =>
-           (b, psq')
-         Just (p, v) =>
-           (b, insert k p v psq')
+      -> Maybe (b, OrdPSQ k p v)
+alter f k psq = do
+  (mbpv, psq') <- deleteViewChecked k psq
+  let (b, mbpv') = f mbpv
+  case mbpv' of
+    Nothing =>
+      Just (b, psq')
+    Just (p, v) => do
+      q <- insert k p v psq'
+      Just (b, q)
 
-||| A variant of alter which works on the element with the minimum priority.
-||| Unlike alter, this variant also allows you to change the key of the element. O(log n)
+||| A variant of alter which works on the element with the minimum
+||| priority. Unlike alter, this variant also allows you to change
+||| the key of the element.
+||| Returns Nothing if an internal balancing operation fails.
+||| O(log n)
 export
 alterMin :  Ord k
          => Ord p
          => (Maybe (k, p, v) -> (b, Maybe (k, p, v)))
          -> OrdPSQ k p v
-         -> (b, OrdPSQ k p v)
+         -> Maybe (b, OrdPSQ k p v)
 alterMin f psq =
-  case minView psq of
-    Nothing            =>
+  case psq of
+    Void => do
       let (b, mbkpv) = f Nothing
-        in (b, insertMay mbkpv psq)
-    Just (k,p,v, psq') =>
-      let (b, mbkpv) = f $ Just (k, p, v)
-        in (b, insertMay mbkpv psq')
+      q <- insertMay mbkpv Void
+      Just (b, q)
+    Winner (MkElem k p v) t m => do
+      psq' <- secondBest t m
+      let (b, mbkpv) = f (Just (k, p, v))
+      q <- insertMay mbkpv psq'
+      Just (b, q)
   where
     insertMay :  Maybe (k, p, v)
               -> OrdPSQ k p v
-              -> OrdPSQ k p v
-    insertMay Nothing          psq =
-      psq
+              -> Maybe (OrdPSQ k p v)
+    insertMay Nothing psq =
+      Just psq
     insertMay (Just (k, p, v)) psq =
       insert k p v psq
 
@@ -486,15 +526,25 @@ alterMin f psq =
 --------------------------------------------------------------------------------
 
 ||| Build a queue from a list of (key, priority, value) tuples.
-||| If the list contains more than one priority and value for the same key, the
-||| last priority and value for the key is retained. O(n * log n)
+||| If the list contains more than one priority and value for the
+||| same key, the last priority and value for the key is retained.
+||| Returns Nothing if any insertion fails. O(n * log n)
 export
 fromList :  Ord k
          => Ord p
          => List (k, p, v)
-         -> OrdPSQ k p v
+         -> Maybe (OrdPSQ k p v)
 fromList =
-  foldl (\q, (k, p, v) => insert k p v q) empty
+  go empty
+  where
+    go :  OrdPSQ k p v
+       -> List (k, p, v)
+       -> Maybe (OrdPSQ k p v)
+    go q [] =
+      Just q
+    go q ((k, p, v) :: xs) = do
+      q' <- insert k p v q
+      go q' xs
 
 ||| Convert a queue to a list of (key, priority, value) tuples. O(n)
 export
@@ -538,3 +588,12 @@ Foldable (OrdPSQ k p) where
   foldl f z = Data.OrdPSQ.foldl f z
   foldr f z = Data.OrdPSQ.foldr f z
   null      = Data.OrdPSQ.null
+
+export
+Traversable (OrdPSQ k p) where
+  traverse _ Void           =
+    pure Void
+  traverse f (Winner e l k) =
+    [| (\e', l' => Winner e' l' k)
+         (traverse f e)
+         (traverse f l) |]
