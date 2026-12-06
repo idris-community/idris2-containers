@@ -17,6 +17,8 @@ modules    = Data.BoundedQueue.Unsized
            , Data.FVect.Capacity
            , Data.HashPSQ
            , Data.HashPSQ.Internal
+           , Data.HashPSQ1
+           , Data.HashPSQ1.Internal
            , Data.LRUCache
            , Data.LRUCache.Internal
            , Data.LRUCache1
@@ -27,8 +29,12 @@ modules    = Data.BoundedQueue.Unsized
            , Data.Map1.Internal
            , Data.NatPSQ
            , Data.NatPSQ.Internal
+           , Data.NatPSQ1
+           , Data.NatPSQ1.Internal
            , Data.OrdPSQ
            , Data.OrdPSQ.Internal
+           , Data.OrdPSQ1
+           , Data.OrdPSQ1.Internal
            , Data.Queue
            , Data.Seq.Internal
            , Data.Seq.Sized

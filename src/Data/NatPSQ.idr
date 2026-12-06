@@ -255,18 +255,18 @@ deleteView k t =
   where
     delFrom :  NatPSQ p v
             -> (NatPSQ p v, Maybe (p, v))
-    delFrom Nil            =
+    delFrom Nil                       =
       (Nil, Nothing)
-    delFrom (Tip k' p' x') =
+    delFrom node@(Tip k' p' x')       =
       case k == k' of
         True  =>
           (Nil, Just (p', x'))
         False =>
-          (t, Nothing)
-    delFrom (Bin k' p' x' m l r) =
+          (node, Nothing)
+    delFrom node@(Bin k' p' x' m l r) =
       case noMatch k k' m of
         True  =>
-          (t, Nothing)
+          (node, Nothing)
         False =>
           case k == k' of
             True  =>
@@ -313,9 +313,9 @@ minView (Tip k p x)       =
 minView (Bin k p x m l r) =
   Just (k, p, x, merge m l r)
 
-||| Return a list of elements ordered by key whose priorities are at most @pt@,
-||| and the rest of the queue stripped of these elements.  The returned list of
-||| elements can be in any order: no guarantees there.
+||| Return the bindings whose priorities are at most pt, together
+||| with the queue stripped of these bindings.
+||| The returned list has no guaranteed ordering.
 export
 atMostView :  Ord p
            => p
@@ -327,22 +327,22 @@ atMostView pt t =
     go :  List (Key, p, v)
        -> NatPSQ p v
        -> (List (Key, p, v), NatPSQ p v)
-    go acc Nil         =
-      (acc, t)
-    go acc (Tip k p x) =
+    go acc Nil =
+      (acc, Nil)
+    go acc node@(Tip k p x) =
       case p > pt of
         True  =>
-          (acc, t)
+          (acc, node)
         False =>
           ((k, p, x) :: acc, Nil)
-    go acc (Bin k p x m l r) =
+    go acc node@(Bin k p x m l r) =
       case p > pt of
         True  =>
-          (acc, t)
+          (acc, node)
         False =>
           let (acc',  l') = go acc  l
               (acc'', r') = go acc' r
-            in  ((k, p, x) :: acc'', merge m l' r')
+            in ((k, p, x) :: acc'', merge m l' r')
 
 --------------------------------------------------------------------------------
 --          Delete

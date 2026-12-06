@@ -25,6 +25,7 @@ pack install containers
 - Extensional equality and ordering for `Set` and `OrdPSQ`.
 - Linear maps and sets with atomic shared-store operations and snapshots.
 - Hash-based, natural-keyed, and ordered-key priority search queues.
+- Linear PSQs with atomic shared-store updates, views, and snapshots.
 - Immutable and linear LRU caches with explicit eviction results.
 - Finite-capacity vectors and length-indexed snoc vectors.
 
@@ -34,8 +35,8 @@ pack install containers
 
 Persistent containers produce new values without invalidating older versions.
 The `*1` interfaces use the linear state token supplied by `idris2-ref1`.
-Mutable maps and sets share a store so that operations involving two handles
-can commit their changes together using a single CAS update.
+Mutable maps, sets, and PSQs share a store so that operations involving
+two handles can commit their changes together using a single CAS update.
 
 ### Explicit failure handling
 
@@ -68,7 +69,7 @@ Persistent versions can share structure but may increase allocation. Linear
 interfaces permit mutation of shared reference state, operations on different
 handles in the same store may contend on that reference. Cross-store operations
 are not transactions. Algorithmic complexity is not a measured performance
-result, profile representative inputs, including the cost of checked operations.
+result, profile representative inputs (including the cost of checked operations).
 
 ## Model
 
@@ -86,6 +87,8 @@ flowchart TD
     D --> D1["Map / Set"]
     D --> D3["Map1 / Set1 + shared Ref1 store"]
     D --> D2["HashPSQ / NatPSQ / OrdPSQ"]
+    D --> D4["HashPSQ1 / NatPSQ1 / OrdPSQ1"]
+    D4 --> D5["Shared Ref1 store"]
     E --> E1["LRUCache"]
     E --> E2["LRUCache1 + Ref1"]
     D2 --> E1
@@ -109,6 +112,9 @@ flowchart TD
 | Hash-based PSQ | `Data.HashPSQ` |
 | Natural-keyed PSQ | `Data.NatPSQ` |
 | Ordered-key PSQ | `Data.OrdPSQ` |
+| Linear hash-based PSQ | `Data.HashPSQ1` |
+| Linear natural-keyed PSQ | `Data.NatPSQ1` |
+| Linear ordered-key PSQ | `Data.OrdPSQ1` |
 | LRU cache | `Data.LRUCache` |
 | Linear LRU cache | `Data.LRUCache1` |
 | Finite vector | `Data.FVect` |
@@ -282,8 +288,6 @@ key-based operations use logarithmic tree paths, traversal and reconstruction
 have separate costs. Qualify imports when using the Idris2 base containers
 alongside these modules.
 
-### Checked operations (ordered maps and sets)
-
 | Operation | Map result | Set result |
 | --- | --- | --- |
 | `empty`, `singleton` | `Map k v` | `Set a` |
@@ -434,7 +438,7 @@ successful operation that did not modify the collection, while `Nothing`
 represents failure. Mapping allocates a destination handle and does not create
 a transaction spanning separate stores.
 
-## Priority search queues (PSQs)
+## Priority search queues
 
 Priority search queues associate a key with a priority and a value. They support
 key-based lookup and minimum-priority selection for scheduling and eviction.
@@ -453,8 +457,6 @@ flowchart LR
     B --> E["Insert / alter / delete"]
     D --> F["Scheduling or eviction"]
 ```
-
-### Checked operations (PSQs)
 
 `OrdPSQ` and `HashPSQ` propagate failures from balancing, bucket reconstruction,
 and checked modifications. The following result shapes abbreviate the queue
@@ -495,6 +497,88 @@ The stronger key constraint also applies to equality of `HashPSQ` and
 `LRUCache`. This does not imply that every container's equality has been changed
 to extensional comparison, in particular, the outer hash queue and cache
 retain their existing representation-level comparison semantics.
+
+### Linear priority search queues
+
+`Data.HashPSQ1`, `Data.NatPSQ1`, and `Data.OrdPSQ1` provide mutable
+counterparts to the persistent PSQs. Like `Map1` and `Set1`, each uses an
+opaque shared store with a monotonic allocation counter and a `SortedMap`
+of immutable queues behind one `Ref1`-managed reference.
+
+The handle types are `HashPSQ1 s region k p v`, `NatPSQ1 s region p v`,
+and `OrdPSQ1 s region k p v`. Their stores are `HashPSQStore1`,
+`NatPSQStore1`, and `OrdPSQStore1`, respectively. The key type of
+`NatPSQ1` is always `Nat`.
+
+`withStore` and `withStoreIO` scope store creation. Mutations commit via
+CAS, and `freeze` returns an immutable snapshot. The same store-identity
+restriction and region qualification described for `Map1` and `Set1`
+also apply to the linear PSQs.
+
+`minView` removes the minimum-priority binding, while `atMostView` removes
+all bindings at or below a priority threshold in one atomic update.
+`transfer` moves a binding between queues in the same store, replacing
+any binding with the same key in the destination. `swap` exchanges two
+queues atomically. Both reject identical handles. `mapInPlace` changes
+values atomically, whereas `map` allocates in a destination store and is
+not a cross-store transaction.
+
+### Linear PSQ example
+
+```idris
+import Data.NatPSQ1
+import Data.Linear.Ref1
+
+psqExample : F1 s (Maybe (Maybe (Nat, Nat, Nat)))
+psqExample t =
+  Data.NatPSQ1.withStore (\store => \t =>
+    let q # t := Data.NatPSQ1.singleton 1 10 100 store t
+        ok # t := Data.NatPSQ1.insert 2 5 200 q t
+     in case ok of
+          False => Nothing # t
+          True  => Data.NatPSQ1.minView q t) t
+```
+
+The example returns `Just (Just (2, 5, 200))` and removes that binding.
+
+### Linear PSQ API overview
+
+Here, `H` denotes a mutable handle, `Q` its immutable queue, and `k`,
+`p`, and `v` the key, priority, and value types. For `NatPSQ1`, `k` is
+`Nat`. Interface constraints are omitted for readability.
+
+| Operation | Result |
+| --- | --- |
+| `withStore`, `withStoreIO` | Scoped store |
+| `empty`, `singleton`, `fromPSQ` | `F1 s H` |
+| `fromList` (Hash/Ord) | `F1 s (Maybe H)` |
+| `fromList` (Nat) | `F1 s H` |
+| `freeze` | `F1 s (Maybe Q)` |
+| `null`, `member`, `notMember` | `F1 s (Maybe Bool)` |
+| `size` | `F1 s (Maybe Nat)` |
+| `lookup` | `F1 s (Maybe (Maybe (p, v)))` |
+| `findMin`, `minView` | `F1 s (Maybe (Maybe (k, p, v)))` |
+| `insert`, `delete`, `deleteMin`, `clear` | `F1 s Bool` |
+| `insertView`, `deleteView` | `F1 s (Maybe (Maybe (p, v)))` |
+| `atMostView`, `toList` | `F1 s (Maybe (List (k, p, v)))` |
+| `keys` | `F1 s (Maybe (List k))` |
+| `alter`, `alterMin` | `F1 s (Maybe b)` |
+| `map` | `F1 s (Maybe destinationHandle)` |
+| `mapInPlace` | `F1 s Bool` |
+| `fold` | `F1 s (Maybe b)` |
+| `foldl`, `foldr` (Nat/Ord) | `F1 s (Maybe b)` |
+| `transfer` | `F1 s (Maybe Bool)` |
+| `swap` | `F1 s (Maybe ())` |
+
+An outer `Nothing` indicates an invalid handle or operation failure.
+`Just Nothing` in nested results indicates a successful operation with
+no associated binding. Ordinary mutations return `False` on failure,
+failed updates leave the store unchanged. `transfer` returns `Just False`
+when the source key is absent, and `Just True` when it is moved.
+
+Operations inherit the underlying PSQ algorithms, with an additional
+O(log m) store lookup or replacement cost for `m` allocated queues per
+CAS attempt. Updates sharing a store may contend on the same reference.
 
 ## Least-recently-used caches
 
@@ -585,5 +669,6 @@ performance: a prematurely failed workload is not a valid timing comparison.
 | Shared mutable map | `Map1 s region k v` |
 | Shared mutable set | `Set1 s region a` |
 | Keyed minimum-priority selection | A PSQ variant |
+| Atomic keyed minimum-priority selection | A PSQ1 variant |
 | Persistent recency-based eviction | `LRUCache k v` |
 | CAS-backed recency-based eviction | `LRUCache1 s k v` |
