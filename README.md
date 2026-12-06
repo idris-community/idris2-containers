@@ -288,8 +288,6 @@ key-based operations use logarithmic tree paths, traversal and reconstruction
 have separate costs. Qualify imports when using the Idris2 base containers
 alongside these modules.
 
-### Checked operations
-
 | Operation | Map result | Set result |
 | --- | --- | --- |
 | `empty`, `singleton` | `Map k v` | `Set a` |
@@ -459,8 +457,6 @@ flowchart LR
     B --> E["Insert / alter / delete"]
     D --> F["Scheduling or eviction"]
 ```
-
-### Checked operations
 
 `OrdPSQ` and `HashPSQ` propagate failures from balancing, bucket reconstruction,
 and checked modifications. The following result shapes abbreviate the queue
