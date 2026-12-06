@@ -668,7 +668,7 @@ performance: a prematurely failed workload is not a valid timing comparison.
 | Mutable sequence | `Seq1 s a` |
 | Capacity encoded in the type | `FVect c l a` |
 | Right-growing vector | `SnocVect n a` |
-| Ordered key/value bindings | `Map k v` |
+| Ordered key-value bindings | `Map k v` |
 | Ordered unique elements | `Set a` |
 | Shared mutable map | `Map1 s region k v` |
 | Shared mutable set | `Set1 s region a` |
