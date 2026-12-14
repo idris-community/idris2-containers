@@ -19,6 +19,7 @@ pack install containers
 - Linear bounded queues with capacity-aware CAS updates.
 - Finger-tree sequences with efficient access at both ends and indexed access.
 - Sized sequences with compile-time length and index guarantees.
+- Finite rose trees with path indexing, traversal, and text rendering.
 - Ordered maps and sets with balanced search trees.
 - Explicit failure propagation through `Maybe` instead of `idris_crash`.
 - Set mapping that preserves ordering and uniqueness.
@@ -79,6 +80,7 @@ flowchart TD
     A --> C["Sequences and vectors"]
     A --> D["Maps, sets, and PSQs"]
     A --> E["LRU caches"]
+    A --> F["Rose trees"]
     B --> B1["Queue / BoundedQueue"]
     B --> B2["BoundedQueue1 + Ref1"]
     C --> C1["Seq.Unsized / Seq.Sized"]
@@ -93,6 +95,7 @@ flowchart TD
     E --> E2["LRUCache1 + Ref1"]
     D2 --> E1
     D2 --> E2
+    F --> F1["Tree / Forest"]
 ```
 
 ## Container families
@@ -107,6 +110,7 @@ flowchart TD
 | Linear sequence | `Data.Seq1.Unsized` |
 | Ordered map | `Data.Map` |
 | Ordered set | `Data.Set` |
+| Finite rose tree | `Data.Tree` |
 | Linear map | `Data.Map1` |
 | Linear set | `Data.Set1` |
 | Hash-based PSQ | `Data.HashPSQ` |
@@ -280,6 +284,31 @@ import Data.SnocVect
 suffix : SnocVect 3 Int
 suffix = [<] :< 1 :< 2 :< 3
 ```
+
+## Finite rose trees
+
+`Data.Tree` provides finite rose trees (`Tree a`), each containing a value
+and a list of children. `Forest a` is a list of trees. The module supports
+construction, traversal, path indexing, and text rendering.
+
+```idris
+import Data.Tree
+
+treeExample : Tree String
+treeExample = T "root"
+  [ T "left" []
+  , T "right" [T "leaf" []]
+  ]
+
+leafExample : Maybe String
+leafExample = Data.Tree.index [1, 0] treeExample
+```
+
+`index` uses zero-based child positions and returns `Nothing` for an invalid
+path. `flatten` lists nodes in preorder, and `layers` groups values by depth.
+`singleton`, `replicate`, and `unfold` construct trees, `drawTree` and
+`prettyTree` render string-labelled trees. `Tree` implements `Functor`,
+`Foldable`, `Traversable`, `Applicative`, and `Monad`.
 
 ## Ordered maps and sets
 
@@ -664,6 +693,7 @@ performance: a prematurely failed workload is not a valid timing comparison.
 | Mutable sequence | `Seq1 s a` |
 | Capacity encoded in the type | `FVect c l a` |
 | Right-growing vector | `SnocVect n a` |
+| Finite hierarchical data | `Tree a` |
 | Ordered key-value bindings | `Map k v` |
 | Ordered unique elements | `Set a` |
 | Shared mutable map | `Map1 s region k v` |
